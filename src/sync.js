@@ -194,6 +194,52 @@ function hash(value) {
 export async function getUploadStatus() { return (await readMeta('reportUploads')) || {}; }
 
 let syncing = false;
+const istDayStartISO = (date) => new Date(Date.parse(`${date}T00:00:00+05:30`)).toISOString();
+
+async function reportInputs() {
+  const expSnap = await local.getDoc(local.doc(null, 'appData', 'expenses'));
+  const expenses = (expSnap.exists() && expSnap.data().items) || [];
+  const settingsSnap = await local.getDoc(local.doc(null, 'appData', 'settings'));
+  const cafeName = (settingsSnap.exists() && settingsSnap.data().data && settingsSnap.data().data.cafeName) || "Kaapfi 90's";
+  return { expenses, cafeName };
+}
+
+// One-time repair: re-upload every past day's report rebuilt from this device's complete order records, wherever the
+// cloud copy differs. Fixes the reports that the old upload cut short. Runs only on the device that does the billing.
+export async function repairReports() {
+  if (!navigator.onLine || syncing) return { status: 'skipped' };
+  const done = await readMeta('reportsRepair');
+  if (done && done.done) return { status: 'already-done' };
+  syncing = true;
+  try {
+    await cloudUser();
+    const me = await getInstallId();
+    const orders = (await local.getDocs(local.collection(null, 'orders'))).docs.map(d => d.data());
+    if (!orders.some(o => o.device === me)) return { status: 'not-billing-device' };
+    const { expenses, cafeName } = await reportInputs();
+    const today = istDate();
+    const uploads = await getUploadStatus();
+    const dates = [...new Set(orders.map(orderDate))].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < today).sort();
+    let fixed = 0;
+    for (const date of dates) {
+      const report = buildDayReport(date, orders, expenses, cafeName);
+      const h = hash(report);
+      if (uploads[date] && uploads[date].hash === h && uploads[date].repaired) continue;
+      await withTimeout(cSetDoc(cDoc(cloudDb, 'dailyReports', date), { ...report, final: true, uploadedAt: new Date().toISOString() }), 15000);
+      uploads[date] = { hash: h, at: new Date().toISOString(), slot: FINAL_SLOT, repaired: true };
+      await local.setDoc(metaRef('reportUploads'), uploads);
+      fixed++;
+    }
+    await local.setDoc(metaRef('reportsRepair'), { done: true, at: new Date().toISOString(), days: dates.length, uploaded: fixed });
+    return { status: 'ok', days: dates.length, uploaded: fixed };
+  } catch (e) {
+    if (isPermissionError(e)) return { status: 'not-connected' };
+    return { status: 'error', error: e.message || String(e) };
+  } finally {
+    syncing = false;
+  }
+}
+
 // Uploads today's figures when an upload time has come and was not done yet (or at once with force), plus any
 // earlier day whose final numbers never made it up.
 export async function syncReports({ force = false } = {}) {
@@ -204,7 +250,9 @@ export async function syncReports({ force = false } = {}) {
     await cloudUser(); // let a remembered sign-in load before the first upload
     const today = istDate();
     const dueSlot = dueSlotAt(istMinutes());
-    const since = new Date(Date.now() - CATCH_UP_DAYS * 86400000).toISOString();
+    // Start at IST midnight of the oldest day, so that day's report is built from all of its orders.
+    // (Starting at "now minus 15 days" cut that day in half and overwrote its correct report every day.)
+    const since = istDayStartISO(istDate(Date.now() - CATCH_UP_DAYS * 86400000));
     const orderSnap = await local.getDocs(local.query(local.collection(null, 'orders'), local.where('timestamp', '>=', since)));
     const orders = orderSnap.docs.map(d => d.data());
     const expSnap = await local.getDoc(local.doc(null, 'appData', 'expenses'));
@@ -258,7 +306,7 @@ export async function syncReports({ force = false } = {}) {
 
 // ═══ 3. OWNER VIEW ═══════════════════════════════════════════════════════════
 
-export async function fetchOwnerReports(days = 31) {
+export async function fetchOwnerReports(days = 120) {
   await cloudUser();
   const q = cQuery(cCollection(cloudDb, 'dailyReports'), orderBy('date', 'desc'), limit(days));
   const snap = await withTimeout(getDocsFromServer(q), 15000);

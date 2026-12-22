@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { IS_PUBLIC_MENU, db, collection, addDoc, getDocs, doc, setDoc, getDoc, updateDoc, query, where, deleteDoc, onSnapshot } from './datastore';
 import { exportAll, importAll, requestPersistence } from './localdb';
-import { getSetup, importHistory, syncReports, getUploadStatus, getInstallId } from './sync';
+import { getSetup, importHistory, syncReports, repairReports, getUploadStatus, getInstallId } from './sync';
 import { backupSupported, backupState, lastBackupAt, chooseBackupFolder, regrantBackupPermission, startAutoBackup } from './backup';
 import { cloudUser, cloudSignOut, CLOUD_SIGNIN_READY } from './cloud';
 import CloudLogin from './CloudLogin';
@@ -725,6 +725,9 @@ function CafePOS() {
   // New version check. The POS never reloads by itself (that could interrupt billing): it shows an Update button
   // with the new version's name. The customer QR menu has no one to press a button, so it still reloads itself.
   const [updateAvailable, setUpdateAvailable] = useState(null);
+  const [updateSnoozeUntil, setUpdateSnoozeUntil] = useState(0);
+  const [, setClockTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setClockTick(x => x + 1), 60000); return () => clearInterval(t); }, []); // re-check the snooze each minute
   useEffect(() => {
     const checkVersion = async () => {
       try {
@@ -1145,6 +1148,7 @@ function CafePOS() {
     if (IS_PUBLIC_MENU || ownerMode || !setupReady) return;
     const tick = () => {
       importHistory().then(done => { if (done) setHistoryVersion(v => v + 1); }).catch(() => {});
+      repairReports().catch(() => {});
       runReportSync();
     };
     tick();
@@ -2688,15 +2692,20 @@ function CafePOS() {
         </div>
       )}
 
-      {!isPublicMenuMode && updateAvailable && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', flexWrap: 'wrap', padding: '10px 16px', background: '#1565C0', color: '#fff', fontSize: '13px', fontWeight: '700' }}>
-          <span>🔄 Update available: {updateAvailable.label}</span>
-          <button onClick={async () => {
-            if (currentOrder.length > 0 && !window.confirm('The current order has items that are not saved yet. Updating now will clear them. Update anyway?')) return;
-            try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) {}
-            window.location.reload();
-          }} style={{ padding: '6px 16px', background: '#fff', color: '#1565C0', border: 'none', borderRadius: '6px', fontWeight: '800', cursor: 'pointer', fontSize: '13px' }}>Update now</button>
-          <button onClick={() => setUpdateAvailable(null)} style={{ padding: '6px 12px', background: 'transparent', color: '#fff', border: '1px solid rgba(255,255,255,0.6)', borderRadius: '6px', fontWeight: '700', cursor: 'pointer', fontSize: '13px' }}>Later</button>
+      {/* Update pop-up: appears only between orders (never over a half-entered order); "Later" waits 30 minutes */}
+      {!isPublicMenuMode && updateAvailable && currentOrder.length === 0 && !editingOrderId && Date.now() > updateSnoozeUntil && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2300, padding: '16px' }}>
+          <div style={{ background: '#0A1929', border: '2px solid #42A5F5', borderRadius: '16px', padding: '28px', width: '100%', maxWidth: '380px', textAlign: 'center' }}>
+            <div style={{ fontSize: '40px' }}>🔄</div>
+            <div style={{ fontSize: '19px', fontWeight: '900', color: '#fff', margin: '6px 0' }}>New update available</div>
+            <div style={{ fontSize: '14px', color: '#90CAF9', marginBottom: '6px' }}>{updateAvailable.label}</div>
+            <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.55)', marginBottom: '18px' }}>Takes a few seconds. Your orders and data stay as they are.</div>
+            <button onClick={async () => {
+              try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) {}
+              window.location.reload();
+            }} style={{ width: '100%', padding: '14px', background: '#1E88E5', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: '900', fontSize: '16px', cursor: 'pointer' }}>Update now</button>
+            <button onClick={() => setUpdateSnoozeUntil(Date.now() + 30 * 60000)} style={{ marginTop: '10px', background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', fontSize: '13px', cursor: 'pointer', textDecoration: 'underline' }}>Later (remind me in 30 minutes)</button>
+          </div>
         </div>
       )}
       {!isPublicMenuMode && (folderBackup.state === 'none' || folderBackup.state === 'needs-permission') && (
