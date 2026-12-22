@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.5.0",
-  "releaseName": "Paneer / Chicken choice on one card",
+  "version": "6.6.0",
+  "releaseName": "Separate bill for items added after payment, serve item by item",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

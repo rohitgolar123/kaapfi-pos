@@ -1621,7 +1621,7 @@ function CafePOS() {
     // Merge: combine existing items and new items, incrementing quantity for duplicates
     const merged = [...existingOrder.items];
     newItems.forEach(newItem => {
-      const idx = merged.findIndex(m => m.name === newItem.name);
+      const idx = merged.findIndex(m => m.name === newItem.name && !(m.servedQty > 0)); // a line already being served stays as it is
       if (idx >= 0) { merged[idx] = { ...merged[idx], quantity: (merged[idx].quantity || 1) + (newItem.quantity || 1) }; }
       else { merged.push({ ...newItem }); }
     });
@@ -1654,8 +1654,10 @@ function CafePOS() {
     setSyncStatus('syncing');
     const itemsSnapshot = [...currentOrder];
     try {
-      const existingTableOrder = selectedTable && selectedTable !== 'T/A'
-        ? orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered' && o.firebaseDocId && isTodayOrder(o))
+      // Add to the table's open bill only while it is unpaid. Once a bill is paid it is closed for money:
+      // anything ordered after that becomes a new, separate pending bill for the same table.
+      const existingTableOrder = selectedTable && selectedTable !== 'T/A' && selectedTable !== 'WAIT'
+        ? orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered' && o.paymentStatus !== 'paid' && o.firebaseDocId && isTodayOrder(o))
         : null;
       if (existingTableOrder) {
         // Merge path — still needs to await to know it succeeded
@@ -1720,8 +1722,10 @@ function CafePOS() {
     setSyncStatus('syncing');
     const itemsSnapshot = [...currentOrder];
     try {
-      const existingTableOrder = selectedTable && selectedTable !== 'T/A'
-        ? orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered' && o.firebaseDocId && isTodayOrder(o))
+      // Add to the table's open bill only while it is unpaid. Once a bill is paid it is closed for money:
+      // anything ordered after that becomes a new, separate pending bill for the same table.
+      const existingTableOrder = selectedTable && selectedTable !== 'T/A' && selectedTable !== 'WAIT'
+        ? orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered' && o.paymentStatus !== 'paid' && o.firebaseDocId && isTodayOrder(o))
         : null;
       if (existingTableOrder) {
         await mergeItemsIntoExistingOrder(existingTableOrder, itemsSnapshot, 'pending');
@@ -2044,19 +2048,45 @@ function CafePOS() {
     alert(`✅ Generated ${promoCount} code${promoCount > 1 ? 's' : ''}!`);
   };
 
+  // Tap an item in the kitchen to mark one more piece of it served; tapping a fully served item resets it.
+  // When every piece of every item is served the order becomes "Served" by itself.
+  const toggleItemServed = async (order, idx) => {
+    if (!order?.firebaseDocId) return;
+    const items = (order.items || []).map((it, k) => {
+      if (k !== idx) return it;
+      const qty = it.quantity || 1;
+      const next = ((it.servedQty || 0) + 1) % (qty + 1);
+      return { ...it, servedQty: next };
+    });
+    const allServed = items.every(it => (it.servedQty || 0) >= (it.quantity || 1));
+    const anyServed = items.some(it => (it.servedQty || 0) > 0);
+    const status = allServed ? 'served' : (order.status === 'served' || (order.status || 'new') === 'new') && anyServed ? 'in_progress' : (order.status || 'new');
+    try { await apiWrite('update', 'orders/' + order.firebaseDocId, { items, status }); } catch (e) { console.error('Serve update failed:', e); }
+  };
+
+  // A table is freed only when the bill being closed was its last open bill
+  const freeTableIfNoOpenBills = (closedOrder) => {
+    const t = closedOrder.tableNumber;
+    if (!t || t === 'T/A' || t === 'WAIT') return;
+    const stillOpen = orders.some(o => o.id !== closedOrder.id && String(o.tableNumber) === String(t) && (o.status || 'new') !== 'delivered');
+    if (stillOpen) return;
+    const updated = { ...tableStatus, [t]: 'available' };
+    setTableStatus(updated);
+    saveTableStatusToCloud(updated);
+  };
+
   const updateOrderStatus = async (orderId, status) => {
     const order = orders.find(o => o.id === orderId);
     if (order?.firebaseDocId) {
       try {
         await apiWrite('update', 'orders/' + order.firebaseDocId, {
           status,
-          ...(status === 'ready' ? { readyTime: Date.now() } : {})
+          ...(status === 'ready' ? { readyTime: Date.now() } : {}),
+          ...(status === 'served' ? { items: (order.items || []).map(it => ({ ...it, servedQty: it.quantity || 1 })) } : {}),
         });
         // Free the table when order is marked done
         if (status === 'delivered' && order.tableNumber && order.tableNumber !== 'T/A') {
-          const updated = { ...tableStatus, [order.tableNumber]: 'available' };
-          setTableStatus(updated);
-          await saveTableStatusToCloud(updated);
+          freeTableIfNoOpenBills(order);
         }
       } catch (e) { console.error('Status update failed:', e); }
     }
@@ -2723,11 +2753,15 @@ function CafePOS() {
                       <div style={{ fontSize: '22px', marginBottom: '4px' }}>{isSelected ? '✅' : occupied ? '🔴' : '🟢'}</div>
                       <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff' }}>{tName(t)}</div>
                       {occupied && !isSelected ? (() => {
-                        const activeOrder = orders.find(o => String(o.tableNumber) === String(t) && (o.status||'new') !== 'delivered');
-                        const billTotal = activeOrder ? (activeOrder.items||[]).reduce((s,i)=>s+(i.price||0)*(i.quantity||1),0) : 0;
+                        const openBills = orders.filter(o => String(o.tableNumber) === String(t) && (o.status||'new') !== 'delivered');
+                        const sumOf = (o) => (o.items||[]).reduce((s,i)=>s+(i.price||0)*(i.quantity||1),0);
+                        const billTotal = openBills.reduce((s, o) => s + sumOf(o), 0);
+                        const due = openBills.filter(o => o.paymentStatus !== 'paid').reduce((s, o) => s + sumOf(o), 0);
                         return (
                           <>
                             <div style={{ fontSize: '13px', fontWeight: '900', color: '#FC8019', marginTop: '2px' }}>₹{billTotal}</div>
+                            {due > 0 && due < billTotal && <div style={{ fontSize: '10px', fontWeight: '800', color: '#FF8A80' }}>₹{due} due</div>}
+                            {due === 0 && billTotal > 0 && <div style={{ fontSize: '10px', fontWeight: '800', color: '#69F0AE' }}>paid</div>}
                             <div style={{ fontSize: '10px', fontWeight: '700', color: 'rgba(255,255,255,0.5)', marginTop: '1px' }}>tap to add</div>
                           </>
                         );
@@ -2811,29 +2845,41 @@ function CafePOS() {
 
               {/* ── CURRENT BILL PANEL — shown when an occupied table is selected ── */}
               {selectedTable && selectedTable !== 'T/A' && selectedTable !== 'WAIT' && tableStatus[selectedTable] === 'occupied' && (() => {
-                const runningOrder = orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered');
-                if (!runningOrder) return null;
-                const runningTotal = runningOrder.items.reduce((s, i) => s + (i.price || 0) * (i.quantity || 1), 0);
+                const openBills = orders.filter(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered')
+                  .sort((a, b) => (a.timestamp || '') < (b.timestamp || '') ? -1 : 1);
+                if (openBills.length === 0) return null;
+                const hasUnpaid = openBills.some(o => o.paymentStatus !== 'paid');
                 return (
                   <div style={{ background: '#0d1f35', border: '2px solid #FC8019', borderRadius: '12px', padding: '14px 16px', marginBottom: '16px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                      <div style={{ fontSize: '14px', fontWeight: '900', color: '#FC8019' }}>📋 Current Bill — {tName(selectedTable)}</div>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                        <button onClick={() => { setEditingOrderId(runningOrder.id); setEditingOrderItems([...(runningOrder.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit Items</button>
-                        <div style={{ fontSize: '13px', fontWeight: '900', color: '#fff', background: runningOrder.paymentStatus === 'paid' ? '#1B5E20' : '#B71C1C', padding: '3px 12px', borderRadius: '20px' }}>
-                          {runningOrder.paymentStatus === 'paid' ? '✅ PAID' : '🔴 PENDING'} · ₹{runningTotal}
+                    <div style={{ fontSize: '14px', fontWeight: '900', color: '#FC8019', marginBottom: '10px' }}>📋 Current Bill — {tName(selectedTable)}</div>
+                    {openBills.map((bill, n) => {
+                      const billTotal = (bill.items || []).reduce((s, i) => s + (i.price || 0) * (i.quantity || 1), 0);
+                      const paid = bill.paymentStatus === 'paid';
+                      return (
+                        <div key={bill.id} style={{ borderTop: n > 0 ? '1px dashed rgba(255,255,255,0.15)' : 'none', paddingTop: n > 0 ? '10px' : 0, marginTop: n > 0 ? '10px' : 0 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
+                            <div style={{ fontSize: '12px', fontWeight: '800', color: 'rgba(255,255,255,0.7)' }}>
+                              {openBills.length > 1 ? (n === 0 ? 'Bill 1' : `Bill ${n + 1} · added later`) : 'Bill'}{bill.kotNumber ? ` · KOT #${bill.kotNumber}` : ''}
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                              {!paid && <button onClick={() => { setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
+                              <div style={{ fontSize: '13px', fontWeight: '900', color: '#fff', background: paid ? '#1B5E20' : '#B71C1C', padding: '3px 12px', borderRadius: '20px' }}>
+                                {paid ? '✅ PAID' : '🔴 PENDING'} · ₹{billTotal}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {(bill.items || []).map((item, idx) => (
+                              <span key={idx} style={{ background: 'rgba(252,128,25,0.12)', border: '1px solid rgba(252,128,25,0.3)', borderRadius: '8px', padding: '4px 10px', fontSize: '12px', fontWeight: '700', color: '#c8e0f4' }}>
+                                {item.emoji} {item.name} ×{item.quantity}{(item.servedQty || 0) >= (item.quantity || 1) ? ' ✓' : ''}
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      {runningOrder.items.map((item, idx) => (
-                        <span key={idx} style={{ background: 'rgba(252,128,25,0.12)', border: '1px solid rgba(252,128,25,0.3)', borderRadius: '8px', padding: '4px 10px', fontSize: '12px', fontWeight: '700', color: '#c8e0f4' }}>
-                          {item.emoji} {item.name} ×{item.quantity}
-                        </span>
-                      ))}
-                    </div>
-                    <div style={{ marginTop: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.45)', fontWeight: '600' }}>
-                      ➕ Select new items below to add to this bill
+                      );
+                    })}
+                    <div style={{ marginTop: '10px', fontSize: '11px', color: 'rgba(255,255,255,0.45)', fontWeight: '600' }}>
+                      ➕ {hasUnpaid ? 'Select new items below to add to the pending bill' : 'Bill is paid — new items below will go on a separate pending bill'}
                     </div>
                   </div>
                 );
@@ -3436,22 +3482,31 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                       {/* Items */}
                       <div style={{ padding: '14px 16px' }}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: order.specialInstructions ? '8px' : '12px' }}>
-                          {(order.items||[]).map((item, idx) => (
-                            <div key={idx} style={{ background: '#0F2236', borderRadius: '10px', padding: '8px 14px', display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                              <span style={{ fontSize: '22px' }}>{item.emoji}</span>
+                          {(order.items||[]).map((item, idx) => {
+                            const qty = item.quantity || 1;
+                            const servedQty = item.servedQty || 0;
+                            const done = servedQty >= qty;
+                            return (
+                            <div key={idx} onClick={() => toggleItemServed(order, idx)} title={done ? 'Served — tap to undo' : 'Tap when served'}
+                              style={{ background: done ? 'rgba(46,125,50,0.35)' : '#0F2236', borderRadius: '10px', padding: '8px 14px', display: 'flex', alignItems: 'center', gap: '8px', border: `1.5px solid ${done ? '#4CAF50' : 'rgba(255,255,255,0.1)'}`, cursor: 'pointer', opacity: done ? 0.75 : 1 }}>
+                              <span style={{ fontSize: '22px' }}>{done ? '✅' : item.emoji}</span>
                               <div>
-                                <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff' }}>{item.name}</div>
+                                <div style={{ fontSize: '14px', fontWeight: '900', color: '#fff', textDecoration: done ? 'line-through' : 'none' }}>{item.name}</div>
+                                <div style={{ fontSize: '10px', fontWeight: '800', color: done ? '#A5D6A7' : servedQty > 0 ? '#FFD54F' : 'rgba(255,255,255,0.45)' }}>
+                                  {done ? 'Served' : servedQty > 0 ? `${servedQty} of ${qty} served · tap for next` : 'Tap when served'}
+                                </div>
                                 {(menuSOPs[item.name]||[]).length > 0 && (
                                   <div style={{ fontSize: '10px', color: '#FFD54F', marginTop: '1px' }}>
                                     {menuSOPs[item.name].map(r=>`${r.ingredient} ${r.quantity * (item.quantity||1)}`).join(' · ')}
                                   </div>
                                 )}
                               </div>
-                              <div style={{ background: '#FC8019', color: '#fff', borderRadius: '8px', padding: '3px 10px', fontSize: '18px', fontWeight: '900', marginLeft: '4px', minWidth: '32px', textAlign: 'center' }}>
-                                ×{item.quantity||1}
+                              <div style={{ background: done ? '#2E7D32' : '#FC8019', color: '#fff', borderRadius: '8px', padding: '3px 10px', fontSize: '18px', fontWeight: '900', marginLeft: '4px', minWidth: '32px', textAlign: 'center' }}>
+                                ×{qty}
                               </div>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                         {order.specialInstructions && (
                           <div style={{ background: 'rgba(255,213,79,0.1)', border: '1px solid rgba(255,213,79,0.3)', borderRadius: '8px', padding: '7px 12px', marginBottom: '12px', fontSize: '12px', color: '#FFD54F', fontWeight: '700' }}>
@@ -3493,9 +3548,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                               if (order.firebaseDocId) {
                                 await apiWrite('update', 'orders/' + order.firebaseDocId, { paymentStatus: 'paid', status: 'delivered', paymentTime: new Date().toISOString() });
                                 if (order.tableNumber && order.tableNumber !== 'T/A') {
-                                  const updated = { ...tableStatus, [order.tableNumber]: 'available' };
-                                  setTableStatus(updated);
-                                  saveTableStatusToCloud(updated);
+                                  freeTableIfNoOpenBills(order);
                                 }
                               }
                             }} style={{ padding: '9px 14px', background: '#4CAF50', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '900' }}>
@@ -3615,9 +3668,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                                         try {
                                           await apiWrite('update', 'orders/' + order.firebaseDocId, { paymentStatus: 'paid', paymentMethod: chosenMethod, status: 'delivered', paymentTime: new Date().toISOString() });
                                           if (order.tableNumber && order.tableNumber !== 'T/A') {
-                                            const updated = { ...tableStatus, [order.tableNumber]: 'available' };
-                                            setTableStatus(updated);
-                                            saveTableStatusToCloud(updated);
+                                            freeTableIfNoOpenBills(order);
                                           }
                                           setBillsPayMethod(p => { const n = { ...p }; delete n[order.id]; return n; });
                                         } catch(e) { alert('❌ Failed to update. Check internet.'); }
