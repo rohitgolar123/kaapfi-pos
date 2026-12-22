@@ -1740,6 +1740,7 @@ function CafePOS() {
       tax: newTax,
       total: newTotal,
       status: 'in_progress',
+      kitchenDone: false,
       paymentStatus: paymentStatus === 'paid' ? 'paid' : existingOrder.paymentStatus || 'pending',
       lastUpdated: new Date().toISOString(),
     });
@@ -2168,6 +2169,30 @@ function CafePOS() {
     const anyServed = items.some(it => (it.servedQty || 0) > 0);
     const status = allServed ? 'served' : (order.status === 'served' || (order.status || 'new') === 'new') && anyServed ? 'in_progress' : (order.status || 'new');
     try { await apiWrite('update', 'orders/' + order.firebaseDocId, { items, status }); } catch (e) { console.error('Serve update failed:', e); }
+  };
+
+  // Kitchen is finished with this order: hide it from the kitchen screen only.
+  // Guests are usually still eating, so the bill stays open and the table stays busy.
+  const clearFromKitchen = async (order) => {
+    if (!order?.firebaseDocId) return;
+    try {
+      await apiWrite('update', 'orders/' + order.firebaseDocId, {
+        kitchenDone: true, status: 'served',
+        items: (order.items || []).map(it => ({ ...it, servedQty: it.quantity || 1 })),
+      });
+    } catch (e) { console.error('Kitchen clear failed:', e); }
+  };
+
+  // Guests have left: close the table's paid bills and free it. Unpaid bills need the manager.
+  const freeUpTable = async (t) => {
+    const open = orders.filter(o => String(o.tableNumber) === String(t) && (o.status || 'new') !== 'delivered');
+    const unpaid = open.filter(o => o.paymentStatus !== 'paid');
+    if (unpaid.length > 0 && !(await requireManager('free a table that still has an unpaid bill'))) return;
+    if (unpaid.length === 0 && open.length > 0 && !window.confirm(`Guests have left ${tName(t)}? This closes its paid bill and frees the table.`)) return;
+    for (const o of open.filter(o => o.paymentStatus === 'paid' && o.firebaseDocId)) {
+      try { await apiWrite('update', 'orders/' + o.firebaseDocId, { status: 'delivered', kitchenDone: true, closedAt: new Date().toISOString() }); } catch (e) { console.error('Close bill failed:', e); }
+    }
+    const u = { ...tableStatus, [t]: 'available' }; setTableStatus(u); saveTableStatusToCloud(u);
   };
 
   // A table is freed only when the bill being closed was its last open bill
@@ -2736,7 +2761,7 @@ function CafePOS() {
               )}
               {orders.filter(o => (o.status || '') !== 'delivered' && (o.status || '') !== 'ready').length > 0 && (
                 <button onClick={() => { setActiveTab('kitchen'); setKitchenAlertActive(false); }} style={{ background: kitchenAlertActive ? '#fff' : 'rgba(255,255,255,0.2)', color: kitchenAlertActive ? '#E64A19' : '#fff', border: kitchenAlertActive ? '2px solid #E64A19' : 'none', padding: '6px 12px', borderRadius: '16px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>
-                  👨‍🍳 {orders.filter(o => (o.status || '') !== 'delivered').length} in kitchen{kitchenAlertActive ? ' 🔔' : ''}
+                  👨‍🍳 {orders.filter(o => (o.status || '') !== 'delivered' && !o.kitchenDone).length} in kitchen{kitchenAlertActive ? ' 🔔' : ''}
                 </button>
               )}
             </div>
@@ -2882,7 +2907,7 @@ function CafePOS() {
                         <div style={{ fontSize: '11px', fontWeight: '700', color: isSelected ? 'rgba(255,255,255,0.9)' : '#69F0AE', marginTop: '2px' }}>{isSelected ? 'Ordering' : 'Free'}</div>
                       )}
                       {occupied && !isSelected && (
-                        <button onClick={async (e) => { e.stopPropagation(); const hasOpenBill = orders.some(o => String(o.tableNumber) === String(t) && (o.status || 'new') !== 'delivered'); if (hasOpenBill && !(await requireManager('free a table that still has an open bill'))) return; const u = { ...tableStatus, [t]: 'available' }; setTableStatus(u); saveTableStatusToCloud(u); }}
+                        <button onClick={(e) => { e.stopPropagation(); freeUpTable(t); }}
                           style={{ marginTop: '6px', fontSize: '9px', fontWeight: '800', background: 'rgba(230,74,25,0.3)', color: '#FC8019', border: '1px solid #FC8019', borderRadius: '4px', padding: '2px 8px', cursor: 'pointer' }}>
                           Free Up
                         </button>
@@ -3565,17 +3590,17 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <div style={{ background: '#122B45', padding: '8px 14px', borderRadius: '10px', fontSize: '12px', fontWeight: '800', color: '#FC8019' }}>
-                  🔥 {orders.filter(o => (o.status||'new') !== 'delivered').length} Active
+                  🔥 {orders.filter(o => (o.status||'new') !== 'delivered' && !o.kitchenDone).length} Active
                 </div>
                 <div style={{ background: '#122B45', padding: '8px 14px', borderRadius: '10px', fontSize: '12px', fontWeight: '800', color: '#69F0AE' }}>
-                  ✅ {todayOrders.filter(o => o.status === 'delivered').length} Done Today
+                  ✅ {todayOrders.filter(o => o.status === 'delivered' || o.kitchenDone).length} Done Today
                 </div>
               </div>
             </div>
 
             <div style={{ display: 'grid', gap: '14px' }}>
               {orders
-                .filter(o => (o.status || 'new') !== 'delivered')
+                .filter(o => (o.status || 'new') !== 'delivered' && !o.kitchenDone)
                 .sort((a, b) => (a.startTime || 0) - (b.startTime || 0))
                 .map((order, kitchenIdx) => {
                   const startTime = order.startTime || new Date(order.timestamp).getTime();
@@ -3671,9 +3696,9 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                             style={{ padding: '9px 14px', background: order.status === 'served' ? '#00838F' : 'rgba(255,255,255,0.07)', color: '#fff', border: order.status === 'served' ? 'none' : '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '800' }}>
                             🍽️ Served
                           </button>
-                          <button onClick={() => updateOrderStatus(order.id, 'delivered')}
+                          <button onClick={() => clearFromKitchen(order)} title="Removes this order from the kitchen screen. The table stays busy until the bill is closed or the table is freed."
                             style={{ padding: '9px 14px', background: '#1565C0', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '800' }}>
-                            📦 Done
+                            📦 Clear from kitchen
                           </button>
                           <button onClick={() => setViewBillOrder(order)}
                             style={{ padding: '9px 14px', background: 'rgba(252,128,25,0.15)', color: '#FC8019', border: '1.5px solid #FC8019', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: '800' }}>
@@ -3704,7 +3729,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                     </div>
                   );
                 })}
-              {orders.filter(o => (o.status || 'new') !== 'delivered').length === 0 && (
+              {orders.filter(o => (o.status || 'new') !== 'delivered' && !o.kitchenDone).length === 0 && (
                 <div style={{ background: '#122B45', padding: '60px', borderRadius: '16px', textAlign: 'center', border: '2px solid rgba(76,175,80,0.4)' }}>
                   <div style={{ fontSize: '64px', marginBottom: '12px' }}>🎉</div>
                   <div style={{ fontSize: '20px', fontWeight: '900', color: '#fff' }}>Kitchen Clear!</div>

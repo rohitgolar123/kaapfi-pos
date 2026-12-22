@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.9.1",
-  "releaseName": "Fix wrong old reports, 4 months on phone, update pop-up",
+  "version": "6.9.2",
+  "releaseName": "Table stays busy after Served — Free Up when guests leave",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

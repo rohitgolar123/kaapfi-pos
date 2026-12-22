@@ -1,6 +1,6 @@
 {
-  "version": "6.9.1",
-  "name": "Fix wrong old reports, 4 months on phone, update pop-up",
-  "builtAt": "2026-12-22T11:04:47.144Z",
-  "label": "v6.9.1 — Fix wrong old reports, 4 months on phone, update pop-up (22 Dec, 16:34)"
+  "version": "6.9.2",
+  "name": "Table stays busy after Served — Free Up when guests leave",
+  "builtAt": "2026-12-22T12:46:48.121Z",
+  "label": "v6.9.2 — Table stays busy after Served — Free Up when guests leave (22 Dec, 18:16)"
 }
