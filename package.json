@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.9.2",
-  "releaseName": "Table stays busy after Served — Free Up when guests leave",
+  "version": "6.9.3",
+  "releaseName": "Edit Items: add or remove items on a placed order",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

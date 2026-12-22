@@ -761,6 +761,7 @@ function CafePOS() {
   const [viewBillOrder, setViewBillOrder] = useState(null);
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [editingOrderItems, setEditingOrderItems] = useState([]);
+  const [editSearch, setEditSearch] = useState('');
   const [billsFilter, setBillsFilter] = useState('today');
   const [billsPayMethod, setBillsPayMethod] = useState({}); // { [orderId]: 'cash'|'upi'|'credit' }
   const [kotDailyCounter, setKotDailyCounter] = useState(0);
@@ -2557,7 +2558,33 @@ function CafePOS() {
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
       <div style={{ background: '#fff', padding: '24px', borderRadius: '14px', minWidth: '340px', maxWidth: '480px', width: '90%' }}>
         <h3 style={{ margin: '0 0 4px', color: '#E64A19', fontSize: '16px', fontWeight: '800' }}>✏️ Modify Cart</h3>
-        <p style={{ margin: '0 0 16px', fontSize: '12px', color: '#666', fontWeight: '600' }}>Order #{String(editingOrderId).slice(-5)} — remove items or adjust quantities</p>
+        <p style={{ margin: '0 0 10px', fontSize: '12px', color: '#666', fontWeight: '600' }}>Order #{String(editingOrderId).slice(-5)} — add, remove or change quantities</p>
+        <input value={editSearch} onChange={(e) => setEditSearch(e.target.value)} placeholder="➕ Add item — type a name (e.g. coffee)"
+          style={{ width: '100%', padding: '10px', border: '2px solid #FC8019', borderRadius: '8px', boxSizing: 'border-box', fontSize: '14px', marginBottom: '6px', color: '#000', background: '#fff' }} />
+        {editSearch.trim().length > 0 && (() => {
+          const q = editSearch.trim().toLowerCase();
+          const choices = [];
+          menuItems.filter(m => !m.outOfStock).forEach(m => {
+            const opts = m.requiresVariant ? (m.variantOptions || []) : [];
+            if (opts.length) opts.forEach(v => choices.push({ ...m, id: `${m.id}-${v}`, menuId: m.id, name: `${v} ${m.name}`, variant: v }));
+            else choices.push(m);
+          });
+          const found = choices.filter(c => c.name.toLowerCase().includes(q)).slice(0, 8);
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '10px', maxHeight: '180px', overflowY: 'auto' }}>
+              {found.length === 0 && <div style={{ fontSize: '12px', color: '#999', padding: '6px' }}>No item found</div>}
+              {found.map(c => (
+                <button key={c.id} onClick={() => {
+                  const k = editingOrderItems.findIndex(i => i.id === c.id && !(i.servedQty > 0));
+                  setEditingOrderItems(k >= 0 ? editingOrderItems.map((i, j) => j === k ? { ...i, quantity: (i.quantity || 1) + 1 } : i) : [...editingOrderItems, { ...c, quantity: 1 }]);
+                  setEditSearch('');
+                }} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: '#e8f5e9', border: '1px solid #81C784', borderRadius: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: '700', color: '#1b5e20', textAlign: 'left' }}>
+                  <span>➕ {c.emoji || ''} {c.name}{vegTag(c)}</span><span>₹{c.price}</span>
+                </button>
+              ))}
+            </div>
+          );
+        })()}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '320px', overflowY: 'auto', marginBottom: '16px' }}>
           {editingOrderItems.map((item, idx) => (
             <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', background: '#f9f9f9', borderRadius: '8px', border: '1px solid #eee' }}>
@@ -2582,11 +2609,19 @@ function CafePOS() {
           </div>
         )}
         <div style={{ display: 'flex', gap: '8px' }}>
-          <button onClick={() => { setEditingOrderId(null); setEditingOrderItems([]); }} style={{ flex: 1, padding: '10px', background: '#999', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '700' }}>Cancel</button>
+          <button onClick={() => { setEditingOrderId(null); setEditingOrderItems([]); setEditSearch(''); }} style={{ flex: 1, padding: '10px', background: '#999', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '700' }}>Cancel</button>
           <button onClick={async () => {
             const order = orders.find(o => o.id === editingOrderId);
             if (!order?.firebaseDocId) { alert('Could not find order'); return; }
             if (editingOrderItems.length === 0) { if (!window.confirm('Remove all items — this will delete the order. Continue?')) return; }
+            // Adding is free; taking anything off the bill needs the manager
+            const qtyOf = (list) => { const m = {}; list.forEach(i => { m[i.id] = (m[i.id] || 0) + (i.quantity || 1); }); return m; };
+            const before = qtyOf(order.items || []), after = qtyOf(editingOrderItems);
+            const reduced = Object.keys(before).some(id => (after[id] || 0) < before[id]);
+            // what was added, once per item, for the kitchen ticket
+            const newItems = Object.keys(after).filter(id => after[id] > (before[id] || 0))
+              .map(id => ({ ...editingOrderItems.find(i => i.id === id), quantity: after[id] - (before[id] || 0), servedQty: 0 }));
+            if (reduced && !(await requireManager('remove items from a bill'))) return;
             const newTotal = editingOrderItems.reduce((s,i)=>s+(i.price*i.quantity),0);
             try {
               if (editingOrderItems.length === 0) {
@@ -2594,11 +2629,16 @@ function CafePOS() {
               } else {
                 // Keep what the bill looked like before the edit
                 const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, by: actor() }];
-                await apiWrite('update', 'orders/' + order.firebaseDocId, { items: editingOrderItems, subtotal: newTotal, total: newTotal, editHistory });
+                await apiWrite('update', 'orders/' + order.firebaseDocId, {
+                  items: editingOrderItems, subtotal: newTotal, total: newTotal, editHistory,
+                  // new items go back to the kitchen
+                  ...(newItems.length > 0 && (order.status || 'new') !== 'delivered' ? { status: 'in_progress', kitchenDone: false } : {}),
+                });
+                if (newItems.length > 0 && window.confirm('Order updated. Print KOT for the new items?')) printKOT({ ...order, items: newItems });
               }
-              alert('✅ Order updated!');
+              if (!newItems.length) alert('✅ Order updated!');
             } catch (e) { alert('❌ Update failed'); }
-            setEditingOrderId(null); setEditingOrderItems([]);
+            setEditingOrderId(null); setEditingOrderItems([]); setEditSearch('');
           }} style={{ flex: 1, padding: '10px', background: '#FC8019', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '700' }}>Save Changes</button>
         </div>
       </div>
@@ -2661,7 +2701,7 @@ function CafePOS() {
       `}</style>
       <DeleteModal />
       <ViewBillModal />
-      <ModifyCartModal />
+      {ModifyCartModal()}
       {variantPick && (
         <div onClick={() => setVariantPick(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}>
           <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', padding: '24px', borderRadius: '14px', width: '90%', maxWidth: '380px', textAlign: 'center' }}>
@@ -3000,7 +3040,7 @@ function CafePOS() {
                               {openBills.length > 1 ? (n === 0 ? 'Bill 1' : `Bill ${n + 1} · added later`) : 'Bill'}{bill.kotNumber ? ` · KOT #${bill.kotNumber}` : ''}
                             </div>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                              {!paid && <button onClick={async () => { if (!(await requireManager('change items on a bill'))) return; setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
+                              {!paid && <button onClick={() => { setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
                               <div style={{ fontSize: '13px', fontWeight: '900', color: '#fff', background: paid ? '#1B5E20' : '#B71C1C', padding: '3px 12px', borderRadius: '20px' }}>
                                 {paid ? '✅ PAID' : '🔴 PENDING'} · ₹{billTotal}
                               </div>
@@ -3828,7 +3868,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                                 <button onClick={() => setViewBillOrder(order)} style={{ padding: '7px 12px', background: 'rgba(252,128,25,0.15)', color: '#FC8019', border: '1.5px solid #FC8019', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '900' }}>👁 View</button>
                                 <button onClick={() => printBill(order)} style={{ padding: '7px 10px', background: 'rgba(105,240,174,0.12)', color: '#69F0AE', border: '1.5px solid #69F0AE', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>🖨️ Bill</button>
-                                <button onClick={async () => { if (!(await requireManager('change items on a bill'))) return; setEditingOrderId(order.id); setEditingOrderItems([...(order.items||[])]); }} style={{ padding: '7px 10px', background: 'rgba(33,150,243,0.12)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit</button>
+                                <button onClick={() => { setEditingOrderId(order.id); setEditingOrderItems([...(order.items||[])]); }} style={{ padding: '7px 10px', background: 'rgba(33,150,243,0.12)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit</button>
                                 {!isPaid && (() => {
                                   const chosenMethod = billsPayMethod[order.id] || order.paymentMethod || 'cash';
                                   return (
