@@ -14,6 +14,21 @@ import OwnerReports from './OwnerReports';
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
 const NO_VEG_MARK = /beverage|kaapfi hot|iced filter|cold brew|non coffee|water|reservation/i; // drinks and non-food
 const isNonVeg = (i) => i.veg === false || (i.veg !== true && (i.category === 'Eggs' || NON_VEG_WORDS.test(`${i.name || ''} ${i.variant || ''}`)));
+// What an edit changed, e.g. "−Milk Filter Coffee ×1, +Paneer Sandwich ×1"
+const qtyByName = (items) => { const m = {}; (items || []).forEach(i => { m[i.name] = (m[i.name] || 0) + (i.quantity || 1); }); return m; };
+const describeEdit = (beforeItems, afterItems) => {
+  const b = qtyByName(beforeItems), a = qtyByName(afterItems), out = [];
+  Object.keys(b).forEach(n => { if ((a[n] || 0) < b[n]) out.push(`−${n} ×${b[n] - (a[n] || 0)}`); });
+  Object.keys(a).forEach(n => { if (a[n] > (b[n] || 0)) out.push(`+${n} ×${a[n] - (b[n] || 0)}`); });
+  return out.join(', ') || 'no change';
+};
+// Each edit with what the bill looked like before and after it
+const editSteps = (o) => (o.editHistory || []).map((h, k, all) => {
+  const next = all[k + 1];
+  const afterItems = h.afterItems || (next ? next.items : o.items);
+  const afterTotal = h.afterTotal ?? (next ? next.total : o.total);
+  return { at: h.at, by: h.by, before: Math.round(h.total || 0), after: Math.round(afterTotal || 0), change: describeEdit(h.items, afterItems) };
+});
 const vegTag = (i) => (NO_VEG_MARK.test(i.category || '') ? '' : isNonVeg(i) ? ' (Non-Veg)' : ' (Veg)');
 
 // The menu stores "Chicken Chatpata Sandwich" and "Paneer Chatpata Sandwich" as separate items. On the order screen
@@ -2627,7 +2642,7 @@ function CafePOS() {
                 await deleteOrderFromFirebase(order.firebaseDocId);
               } else {
                 // Keep what the bill looked like before the edit
-                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, by: staffMode ? 'staff' : 'manager', removed: reduced }];
+                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, afterItems: editingOrderItems, afterTotal: newTotal, by: staffMode ? 'staff' : 'manager', removed: reduced }];
                 await apiWrite('update', 'orders/' + order.firebaseDocId, {
                   items: editingOrderItems, subtotal: newTotal, total: newTotal, editHistory,
                   // new items go back to the kitchen
@@ -3037,6 +3052,7 @@ function CafePOS() {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
                             <div style={{ fontSize: '12px', fontWeight: '800', color: 'rgba(255,255,255,0.7)' }}>
                               {openBills.length > 1 ? (n === 0 ? 'Bill 1' : `Bill ${n + 1} · added later`) : 'Bill'}{bill.kotNumber ? ` · KOT #${bill.kotNumber}` : ''}
+                              {(bill.editHistory || []).length > 0 && <span style={{ color: '#FFD54F', marginLeft: '6px' }}>· ✏️ updated</span>}
                             </div>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                               {!paid && <button onClick={() => { setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
@@ -3340,7 +3356,7 @@ function CafePOS() {
               const t = (iso) => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
               const label = (o) => `${o.kotNumber ? `KOT #${o.kotNumber}` : 'Bill'}${o.tableNumber ? ` · ${tName(o.tableNumber)}` : ''}`;
               const rows = [
-                ...edited.flatMap(o => (o.editHistory || []).map(h => ({ key: o.id + h.at, at: h.at, text: `${label(o)} — items changed: ₹${Math.round(h.total)} → ₹${Math.round(o.total || 0)}`, by: h.by }))),
+                ...edited.flatMap(o => editSteps(o).map(h => ({ key: o.id + h.at, at: h.at, text: `${label(o)} — ${h.change} · ₹${h.before} → ₹${h.after}`, by: h.by }))),
                 ...discounted.map(o => ({ key: o.id + 'd', at: o.timestamp, text: `${label(o)} — discount ₹${Math.round(o.totalDiscount)} on ₹${Math.round(o.subtotal || 0)}`, by: o.discountBy })),
                 ...removed.map(o => ({ key: o.firebaseDocId, at: o.deletedAt, text: `${label(o)} — bill of ₹${Math.round(o.total || 0)} removed from sales`, by: '' })),
               ].sort((a, b) => (a.at || '') < (b.at || '') ? 1 : -1);
@@ -3846,6 +3862,14 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                               <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', marginBottom: '8px' }}>
                                 {(order.items||[]).slice(0,3).map(i => `${i.name}×${i.quantity||1}`).join(' · ')}{(order.items||[]).length > 3 ? ` +${(order.items||[]).length-3} more` : ''}
                               </div>
+                              {(order.editHistory || []).length > 0 && (() => {
+                                const steps = editSteps(order); const last = steps[steps.length - 1];
+                                return (
+                                  <div style={{ fontSize: '11px', color: '#FFD54F', background: 'rgba(255,213,79,0.08)', border: '1px solid rgba(255,213,79,0.3)', borderRadius: '6px', padding: '5px 8px', marginBottom: '8px', fontWeight: '700' }}>
+                                    ✏️ Updated {new Date(last.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}{last.by ? ` by ${last.by}` : ''}: {last.change} · ₹{last.before} → ₹{last.after}{steps.length > 1 ? ` (${steps.length} updates)` : ''}
+                                  </div>
+                                );
+                              })()}
                               {/* Payment method selector — only for unpaid orders */}
                               {!isPaid && (() => {
                                 const selMethod = billsPayMethod[order.id] || order.paymentMethod || 'cash';

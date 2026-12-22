@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.9.4",
-  "releaseName": "Anyone can add or remove items in Edit Items",
+  "version": "6.9.5",
+  "releaseName": "Edited bills show what changed in Bills and Summary",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",
