@@ -2614,21 +2614,20 @@ function CafePOS() {
             const order = orders.find(o => o.id === editingOrderId);
             if (!order?.firebaseDocId) { alert('Could not find order'); return; }
             if (editingOrderItems.length === 0) { if (!window.confirm('Remove all items — this will delete the order. Continue?')) return; }
-            // Adding is free; taking anything off the bill needs the manager
+            // Anyone can add or remove; every change is kept in editHistory with who made it
             const qtyOf = (list) => { const m = {}; list.forEach(i => { m[i.id] = (m[i.id] || 0) + (i.quantity || 1); }); return m; };
             const before = qtyOf(order.items || []), after = qtyOf(editingOrderItems);
             const reduced = Object.keys(before).some(id => (after[id] || 0) < before[id]);
             // what was added, once per item, for the kitchen ticket
             const newItems = Object.keys(after).filter(id => after[id] > (before[id] || 0))
               .map(id => ({ ...editingOrderItems.find(i => i.id === id), quantity: after[id] - (before[id] || 0), servedQty: 0 }));
-            if (reduced && !(await requireManager('remove items from a bill'))) return;
             const newTotal = editingOrderItems.reduce((s,i)=>s+(i.price*i.quantity),0);
             try {
               if (editingOrderItems.length === 0) {
                 await deleteOrderFromFirebase(order.firebaseDocId);
               } else {
                 // Keep what the bill looked like before the edit
-                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, by: actor() }];
+                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, by: staffMode ? 'staff' : 'manager', removed: reduced }];
                 await apiWrite('update', 'orders/' + order.firebaseDocId, {
                   items: editingOrderItems, subtotal: newTotal, total: newTotal, editHistory,
                   // new items go back to the kitchen
