@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.8.0",
-  "releaseName": "Cloud sign-in for night report and owner reports",
+  "version": "6.9.0",
+  "releaseName": "Kaapfi Reports phone app, updates at 2, 5, 8 and 10:30 PM",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

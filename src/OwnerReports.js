@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { fetchOwnerReports, istDate } from './sync';
+import { fetchOwnerReports, istDate, UPLOAD_SLOTS, slotLabel } from './sync';
 import { cloudUser, cloudSignOut, isPermissionError, CLOUD_SIGNIN_READY } from './cloud';
 import { isManagerPassword } from './managerAuth';
 import CloudLogin from './CloudLogin';
@@ -29,7 +29,7 @@ export default function OwnerReports({ onExit, exitLabel }) {
 
   const load = async () => {
     setState('loading');
-    try { const list = await fetchOwnerReports(); setReports(list); setOpen(list[0] ? list[0].date : null); setState('ready'); }
+    try { const list = await fetchOwnerReports(); setReports(list); setOpen(prev => (prev && list.some(x => x.date === prev) ? prev : (list[0] ? list[0].date : null))); setState('ready'); }
     catch (e) { setState(isPermissionError(e) ? 'denied' : 'error'); }
   };
   useEffect(() => {
@@ -42,6 +42,13 @@ export default function OwnerReports({ onExit, exitLabel }) {
     if (await isManagerPassword(pw)) { sessionStorage.setItem('kaapfi_ownerUnlocked', '1'); setUser({ interim: true }); } else setWrong(true);
   };
   useEffect(() => { if (unlocked) load(); }, [unlocked]); // eslint-disable-line
+  // Fresh numbers whenever the app is brought back to the screen (no polling in the background)
+  useEffect(() => {
+    if (!unlocked) return;
+    const onShow = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, [unlocked]); // eslint-disable-line
 
   const shell = (children) => (
     <div style={{ minHeight: '100vh', background: '#0D1B2E', color: '#fff', fontFamily: 'system-ui, sans-serif', padding: '16px' }}>
@@ -51,7 +58,7 @@ export default function OwnerReports({ onExit, exitLabel }) {
           {unlocked && <button onClick={load} style={{ background: '#FC8019', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 14px', fontWeight: 700, cursor: 'pointer' }}>Refresh</button>}
         </div>
         {children}
-        <div style={{ textAlign: 'center' }}><button style={linkBtn} onClick={onExit}>{exitLabel}</button></div>
+        {onExit && <div style={{ textAlign: 'center' }}><button style={linkBtn} onClick={onExit}>{exitLabel}</button></div>}
       </div>
     </div>
   );
@@ -76,14 +83,22 @@ export default function OwnerReports({ onExit, exitLabel }) {
   if (state === 'denied') return shell(<>{<div style={box}>This account is not allowed to see the reports.</div>}{signOutLink}</>);
   if (state === 'loading') return shell(<div style={box}>Loading reports…</div>);
   if (state === 'error') return shell(<div style={box}>Could not load reports. Check this phone's internet and tap Refresh.</div>);
-  if (reports.length === 0) return shell(<div style={box}>No reports uploaded yet. The café device uploads each day's report after 10 PM when it has internet.</div>);
+  if (reports.length === 0) return shell(<div style={box}>No reports uploaded yet. The café device uploads today's figures at 2 PM, 5 PM, 8 PM and 10:30 PM when it has internet.</div>);
 
   const today = istDate();
   const r = reports.find(x => x.date === open) || reports[0];
   return shell(<>
-    {!reports.some(x => x.date === today) && (
-      <div style={{ ...box, background: '#3a2a10', fontSize: '13px' }}>Today's report is not uploaded yet. It arrives after 10 PM, once the café device has internet.</div>
-    )}
+    {(() => {
+      const t = reports.find(x => x.date === today);
+      const nowMin = (() => { const d = new Date(Date.now() + 330 * 60000); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
+      const next = UPLOAD_SLOTS.find(m => m > nowMin);
+      const at = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+      const text = !t
+        ? `Today's first update comes at ${slotLabel(UPLOAD_SLOTS[0])}${nowMin >= UPLOAD_SLOTS[0] ? ' — not received yet; the café device may be offline' : ''}.`
+        : t.final ? `Today is complete · final figures at ${at(t.uploadedAt)}.`
+        : `Today so far · updated ${at(t.uploadedAt)}${next !== undefined ? ` · next update ${slotLabel(next)}` : ''}.`;
+      return <div style={{ ...box, background: t ? '#10301a' : '#3a2a10', fontSize: '13px' }}>{text}</div>;
+    })()}
     <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '10px' }}>
       {reports.map(x => (
         <button key={x.date} onClick={() => setOpen(x.date)} style={{ flex: '0 0 auto', padding: '8px 12px', borderRadius: '10px', border: 'none', cursor: 'pointer', background: x.date === r.date ? '#FC8019' : '#122B45', color: '#fff', textAlign: 'left' }}>

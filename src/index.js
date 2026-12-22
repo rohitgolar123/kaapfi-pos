@@ -2,6 +2,9 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { IS_PUBLIC_MENU } from './datastore';
+import OwnerReports from './OwnerReports';
+
+const IS_REPORTS_APP = window.location.pathname.startsWith('/reports');
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 // The customer QR menu has been retired: orders placed there never reached the billing device.
@@ -60,7 +63,7 @@ function SingleWindow() {
 
 root.render(
   <React.StrictMode>
-    {IS_PUBLIC_MENU ? menuClosed : <SingleWindow />}
+    {IS_PUBLIC_MENU ? menuClosed : IS_REPORTS_APP ? <OwnerReports /> : <SingleWindow />}
   </React.StrictMode>
 );
 

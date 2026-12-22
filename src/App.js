@@ -1133,7 +1133,7 @@ function CafePOS() {
     return () => { current = false; };
   }, [isLoggedIn, summaryDate, historyVersion]);
 
-  // The only cloud traffic the POS makes: the night report (after 10 PM), and a one-time download of past history
+  // The only cloud traffic the POS makes: today's figures at 2, 5, 8 and 10:30 PM, and a one-time download of past history
   const runReportSync = React.useCallback(async (force = false) => {
     setReportSync(p => ({ ...p, busy: true }));
     const last = await syncReports({ force });
@@ -3351,7 +3351,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                   <div style={{ fontSize: '12px', color: '#8fb8dc', marginBottom: '12px' }}>
                     {(reportSync.uploads[summaryDate] && reportSync.uploads[summaryDate].at)
                       ? `☁️ Owner report for this day uploaded at ${new Date(reportSync.uploads[summaryDate].at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`
-                      : '☁️ Owner report for this day is not uploaded yet. It uploads automatically after 10 PM when the device has internet.'}
+                      : '☁️ Owner report for this day is not uploaded yet. It uploads automatically at 2 PM, 5 PM, 8 PM and 10:30 PM when the device has internet.'}
                   </div>
                   <pre style={{ background: '#0A1929', borderRadius: '10px', padding: '16px', fontSize: '12px', color: '#c8e0f4', fontFamily: 'monospace', whiteSpace: 'pre-wrap', lineHeight: '1.7', margin: 0 }}>{msg}</pre>
                 </div>
@@ -5550,7 +5550,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                     { icon: '📶', label: 'Works Offline', desc: 'All data stored on this device', active: true },
                     { icon: '🧬', label: 'Duplicate Detect', desc: 'Same table+items within 8 min', active: true },
                     { icon: '⏱', label: 'Stuck Order Alert', desc: 'Flags orders 45+ min unpaid', active: true },
-                    { icon: '☁️', label: 'Night Report', desc: 'Uploads after 10 PM when online', active: true },
+                    { icon: '☁️', label: 'Owner Report', desc: 'Uploads 2, 5, 8 & 10:30 PM', active: true },
                     { icon: '🎫', label: 'Wait Queue Watch', desc: 'Stale tokens after 2 hours', active: true },
                   ].map((cap, i) => (
                     <div key={i} style={{ background: 'rgba(255,255,255,0.04)', borderRadius: '10px', padding: '12px', display: 'flex', gap: '10px', alignItems: 'flex-start' }}>

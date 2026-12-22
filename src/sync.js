@@ -1,6 +1,6 @@
 // Everything that crosses between this device and the cloud:
 //   1. one-time setup — copy the café's existing data down to the device
-//   2. nightly report — upload the day's numbers after 10 PM so the owner can see them
+//   2. day report — upload today's figures at 2, 5, 8 and 10:30 PM (final) so the owner can follow the day
 //   3. owner view — read those uploaded reports
 import {
   doc as cDoc, collection as cCollection, query as cQuery, where as cWhere, orderBy, limit,
@@ -10,12 +10,12 @@ import { cloudDb, cloudUser, isPermissionError } from './cloud';
 import * as local from './localdb';
 
 const APPDATA_DOCS = ['menu', 'settings', 'inventory', 'expenses', 'promos', 'categories', 'kotCounter', 'tokenCounter', 'sops', 'tableStatus', 'waitingQueue', 'upsellItems', 'upsellSettings'];
-const REPORT_HOUR_IST = 22;
+import { FINAL_SLOT, istMinutes, dueSlot as dueSlotAt, todayUploadDue } from './schedule';
+export { UPLOAD_SLOTS, slotLabel } from './schedule';
 const CATCH_UP_DAYS = 15;
 
 const IST_OFFSET = 330 * 60 * 1000;
 export const istDate = (ts = Date.now()) => new Date(new Date(ts).getTime() + IST_OFFSET).toISOString().split('T')[0];
-const istHour = () => new Date(Date.now() + IST_OFFSET).getUTCHours();
 
 function withTimeout(promise, ms) {
   return Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -194,8 +194,8 @@ function hash(value) {
 export async function getUploadStatus() { return (await readMeta('reportUploads')) || {}; }
 
 let syncing = false;
-// Uploads today's report once it is 10 PM (or immediately with force), plus any earlier day that never made it up.
-// A report is re-uploaded only when its numbers changed, so late orders after 10 PM are picked up automatically.
+// Uploads today's figures when an upload time has come and was not done yet (or at once with force), plus any
+// earlier day whose final numbers never made it up.
 export async function syncReports({ force = false } = {}) {
   if (syncing) return { status: 'busy' };
   if (!navigator.onLine) return { status: 'offline' };
@@ -203,7 +203,7 @@ export async function syncReports({ force = false } = {}) {
   try {
     await cloudUser(); // let a remembered sign-in load before the first upload
     const today = istDate();
-    const includeToday = force || istHour() >= REPORT_HOUR_IST;
+    const dueSlot = dueSlotAt(istMinutes());
     const since = new Date(Date.now() - CATCH_UP_DAYS * 86400000).toISOString();
     const orderSnap = await local.getDocs(local.query(local.collection(null, 'orders'), local.where('timestamp', '>=', since)));
     const orders = orderSnap.docs.map(d => d.data());
@@ -218,22 +218,25 @@ export async function syncReports({ force = false } = {}) {
     // holds the same imported history and must not replace the real device's report with stale numbers.
     const me = await getInstallId();
     const mine = new Set(orders.filter(o => o.device === me).map(orderDate));
-    const dates = new Set([...mine].filter(d => d && d >= floor && (d < today || includeToday)));
-    if (force) dates.add(today);
+    const dates = new Set([...mine].filter(d => d && d >= floor && d < today));
+    const todayDue = todayUploadDue({ nowMin: istMinutes(), lastSlotDone: uploads[today] && uploads[today].slot, billedToday: mine.has(today), force });
+    if (todayDue) dates.add(today);
 
     const uploaded = [];
     for (const date of [...dates].sort()) {
       const report = buildDayReport(date, orders, expenses, cafeName);
       const h = hash(report);
-      if (uploads[date] && uploads[date].hash === h && !(force && date === today)) continue;
-      await withTimeout(cSetDoc(cDoc(cloudDb, 'dailyReports', date), { ...report, uploadedAt: new Date().toISOString() }), 15000);
-      uploads[date] = { hash: h, at: new Date().toISOString() };
+      const isToday = date === today;
+      if (!isToday && uploads[date] && uploads[date].hash === h) continue;
+      const final = !isToday || dueSlot === FINAL_SLOT;
+      await withTimeout(cSetDoc(cDoc(cloudDb, 'dailyReports', date), { ...report, final, uploadedAt: new Date().toISOString() }), 15000);
+      uploads[date] = { hash: h, at: new Date().toISOString(), slot: isToday ? (dueSlot ?? -1) : FINAL_SLOT };
       await local.setDoc(metaRef('reportUploads'), uploads);
       uploaded.push(date);
     }
 
     // Keep the customer QR menu's prices current: push the menu only when it changed.
-    if (includeToday) {
+    if (dueSlot === FINAL_SLOT) {
       const menuSnap = await local.getDoc(local.doc(null, 'appData', 'menu'));
       if (menuSnap.exists() && Array.isArray(menuSnap.data().items) && menuSnap.data().items.length > 0) {
         const mh = hash(menuSnap.data().items);
