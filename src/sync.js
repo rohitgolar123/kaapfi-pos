@@ -6,7 +6,7 @@ import {
   doc as cDoc, collection as cCollection, query as cQuery, where as cWhere, orderBy, limit,
   setDoc as cSetDoc, getDocFromServer, getDocFromCache, getDocsFromServer, getDocsFromCache,
 } from 'firebase/firestore';
-import { cloudDb } from './cloud';
+import { cloudDb, cloudUser, isPermissionError } from './cloud';
 import * as local from './localdb';
 
 const APPDATA_DOCS = ['menu', 'settings', 'inventory', 'expenses', 'promos', 'categories', 'kotCounter', 'tokenCounter', 'sops', 'tableStatus', 'waitingQueue', 'upsellItems', 'upsellSettings'];
@@ -93,6 +93,7 @@ export async function setupFromBackup(dump) {
 export async function importHistory() {
   const setup = await getSetup();
   if (!setup || setup.historyDone || !navigator.onLine) return false;
+  await cloudUser();
   const customers = await withTimeout(getDocsFromServer(cCollection(cloudDb, 'customers')), 30000);
   const orders = await withTimeout(getDocsFromServer(cCollection(cloudDb, 'orders')), 90000);
   await local.bulkPut('customers', customers.docs.map(d => ({ id: d.id, data: d.data() })));
@@ -200,6 +201,7 @@ export async function syncReports({ force = false } = {}) {
   if (!navigator.onLine) return { status: 'offline' };
   syncing = true;
   try {
+    await cloudUser(); // let a remembered sign-in load before the first upload
     const today = istDate();
     const includeToday = force || istHour() >= REPORT_HOUR_IST;
     const since = new Date(Date.now() - CATCH_UP_DAYS * 86400000).toISOString();
@@ -244,6 +246,7 @@ export async function syncReports({ force = false } = {}) {
     }
     return { status: 'ok', uploaded };
   } catch (e) {
+    if (isPermissionError(e)) return { status: 'not-connected', error: 'This device is not signed in to the cloud.' };
     return { status: 'error', error: e.message || String(e) };
   } finally {
     syncing = false;
@@ -253,6 +256,7 @@ export async function syncReports({ force = false } = {}) {
 // ═══ 3. OWNER VIEW ═══════════════════════════════════════════════════════════
 
 export async function fetchOwnerReports(days = 31) {
+  await cloudUser();
   const q = cQuery(cCollection(cloudDb, 'dailyReports'), orderBy('date', 'desc'), limit(days));
   const snap = await withTimeout(getDocsFromServer(q), 15000);
   return snap.docs.map(d => d.data());

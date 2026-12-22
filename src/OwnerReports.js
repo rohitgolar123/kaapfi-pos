@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { fetchOwnerReports, istDate } from './sync';
+import { cloudUser, cloudSignOut, isPermissionError, CLOUD_SIGNIN_READY } from './cloud';
+import { isManagerPassword } from './managerAuth';
+import CloudLogin from './CloudLogin';
 
 const rupee = (n) => '₹' + Math.round(n || 0).toLocaleString('en-IN');
 const dayLabel = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -16,26 +19,29 @@ function Stat({ label, value, color = '#fff' }) {
   );
 }
 
-// Owner's view of the night reports the café device uploaded. Reads the cloud; stores nothing on this phone.
-export default function OwnerReports({ password, onExit, exitLabel }) {
-  const [unlocked, setUnlocked] = useState(() => sessionStorage.getItem('kaapfi_ownerUnlocked') === '1');
-  const [input, setInput] = useState('');
-  const [wrong, setWrong] = useState(false);
-  const [state, setState] = useState('loading'); // loading | ready | error
+// Owner's view of the night reports the café device uploaded. Needs the owner's cloud sign-in; stores nothing else.
+export default function OwnerReports({ onExit, exitLabel }) {
+  const [user, setUser] = useState(undefined); // undefined while checking, null when signed out
+  const [state, setState] = useState('loading'); // loading | ready | error | denied
   const [reports, setReports] = useState([]);
   const [open, setOpen] = useState(null);
+  const unlocked = !!user;
 
   const load = async () => {
     setState('loading');
     try { const list = await fetchOwnerReports(); setReports(list); setOpen(list[0] ? list[0].date : null); setState('ready'); }
-    catch (e) { setState('error'); }
+    catch (e) { setState(isPermissionError(e) ? 'denied' : 'error'); }
+  };
+  useEffect(() => {
+    if (!CLOUD_SIGNIN_READY) { setUser(sessionStorage.getItem('kaapfi_ownerUnlocked') === '1' ? { interim: true } : null); return; }
+    cloudUser().then(u => setUser(u || null)).catch(() => setUser(null));
+  }, []);
+  const [pw, setPw] = useState('');
+  const [wrong, setWrong] = useState(false);
+  const interimUnlock = async () => {
+    if (await isManagerPassword(pw)) { sessionStorage.setItem('kaapfi_ownerUnlocked', '1'); setUser({ interim: true }); } else setWrong(true);
   };
   useEffect(() => { if (unlocked) load(); }, [unlocked]); // eslint-disable-line
-
-  const unlock = () => {
-    if (input === password) { sessionStorage.setItem('kaapfi_ownerUnlocked', '1'); setUnlocked(true); }
-    else setWrong(true);
-  };
 
   const shell = (children) => (
     <div style={{ minHeight: '100vh', background: '#0D1B2E', color: '#fff', fontFamily: 'system-ui, sans-serif', padding: '16px' }}>
@@ -50,16 +56,24 @@ export default function OwnerReports({ password, onExit, exitLabel }) {
     </div>
   );
 
-  if (!unlocked) return shell(
+  if (user === undefined) return shell(<div style={box}>Loading…</div>);
+  if (!unlocked && !CLOUD_SIGNIN_READY) return shell(
     <div style={box}>
       <div style={{ fontSize: '14px', marginBottom: '10px' }}>Enter the manager password to see reports.</div>
-      <input type="password" value={input} onChange={(e) => { setInput(e.target.value); setWrong(false); }} onKeyDown={(e) => e.key === 'Enter' && unlock()}
+      <input type="password" value={pw} onChange={(e) => { setPw(e.target.value); setWrong(false); }} onKeyDown={(e) => e.key === 'Enter' && interimUnlock()}
         placeholder="Manager password" style={{ width: '100%', padding: '12px', fontSize: '16px', borderRadius: '8px', border: '1px solid #345', boxSizing: 'border-box', marginBottom: '10px' }} />
       {wrong && <div style={{ color: '#EF5350', fontSize: '13px', marginBottom: '8px' }}>Wrong password</div>}
-      <button onClick={unlock} style={{ width: '100%', padding: '12px', background: '#FC8019', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '15px', cursor: 'pointer' }}>Show reports</button>
+      <button onClick={interimUnlock} style={{ width: '100%', padding: '12px', background: '#FC8019', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '15px', cursor: 'pointer' }}>Show reports</button>
     </div>
   );
-
+  if (!unlocked) return shell(
+    <div style={box}>
+      <div style={{ fontSize: '14px', marginBottom: '10px' }}>Sign in with the café's cloud account to see the reports.</div>
+      <CloudLogin dark onSignedIn={setUser} buttonLabel="Show reports" />
+    </div>
+  );
+  const signOutLink = !CLOUD_SIGNIN_READY ? null : <div style={{ textAlign: 'center' }}><button style={linkBtn} onClick={async () => { await cloudSignOut(); setUser(null); }}>Sign out of reports</button></div>;
+  if (state === 'denied') return shell(<>{<div style={box}>This account is not allowed to see the reports.</div>}{signOutLink}</>);
   if (state === 'loading') return shell(<div style={box}>Loading reports…</div>);
   if (state === 'error') return shell(<div style={box}>Could not load reports. Check this phone's internet and tap Refresh.</div>);
   if (reports.length === 0) return shell(<div style={box}>No reports uploaded yet. The café device uploads each day's report after 10 PM when it has internet.</div>);
@@ -128,5 +142,6 @@ export default function OwnerReports({ password, onExit, exitLabel }) {
         {r.topCategories.map(c => <div key={c.name} style={row}><span>{c.name}</span><b>{rupee(c.amount)}</b></div>)}
       </div>
     )}
+    {signOutLink}
   </>);
 }

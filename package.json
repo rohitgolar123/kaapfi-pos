@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.6.0",
-  "releaseName": "Separate bill for items added after payment, serve item by item",
+  "version": "6.7.0",
+  "releaseName": "Security: new manager password, manager approval for edits and discounts",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

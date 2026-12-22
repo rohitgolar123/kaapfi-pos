@@ -3,6 +3,9 @@ import { IS_PUBLIC_MENU, db, collection, addDoc, getDocs, doc, setDoc, getDoc, u
 import { exportAll, importAll, requestPersistence } from './localdb';
 import { getSetup, importHistory, syncReports, getUploadStatus, getInstallId } from './sync';
 import { backupSupported, backupState, lastBackupAt, chooseBackupFolder, regrantBackupPermission, startAutoBackup } from './backup';
+import { cloudUser, cloudSignOut, CLOUD_SIGNIN_READY } from './cloud';
+import CloudLogin from './CloudLogin';
+import { checkManagerPassword, isManagerPassword, setManagerPassword, passwordProblem } from './managerAuth';
 import SetupScreen from './SetupScreen';
 import buildInfo from './buildInfo.json';
 import OwnerReports from './OwnerReports';
@@ -43,8 +46,6 @@ function groupMenuOptions(items) {
   });
 }
 
-const CAFE_PASSWORD = "9923022925";
-const DELETE_PASSWORD = "9923022925";
 
 const defaultSettings = {
   cafeName: "Kaapfi 90's",
@@ -544,6 +545,74 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+// Manager approval popup used in staff mode before a money-changing action
+function ManagerApproval({ reason, onResult }) {
+  const [pw, setPw] = useState('');
+  const [wrong, setWrong] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    const ok = await isManagerPassword(pw);
+    setBusy(false);
+    if (ok) onResult(true); else { setWrong(true); setPw(''); }
+  };
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2100 }}>
+      <div style={{ background: '#0A1929', border: '2px solid #FFD54F', borderRadius: '16px', padding: '28px', width: '320px', textAlign: 'center' }}>
+        <div style={{ fontSize: '30px' }}>🔒</div>
+        <div style={{ fontSize: '17px', fontWeight: '900', color: '#fff', margin: '6px 0 4px' }}>Manager approval needed</div>
+        <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.6)', marginBottom: '16px' }}>To {reason}, the manager must type their password.</div>
+        <input type="password" autoFocus value={pw} onChange={e => { setPw(e.target.value); setWrong(false); }} onKeyDown={e => e.key === 'Enter' && submit()} placeholder="Manager password"
+          style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1.5px solid rgba(255,255,255,0.2)', background: '#122B45', color: '#fff', fontSize: '16px', textAlign: 'center', boxSizing: 'border-box', marginBottom: '10px' }} />
+        {wrong && <div style={{ color: '#EF5350', fontSize: '13px', marginBottom: '8px' }}>Wrong password</div>}
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <button onClick={() => onResult(false)} style={{ flex: 1, padding: '12px', borderRadius: '8px', border: '1.5px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#fff', fontWeight: '700', cursor: 'pointer' }}>Cancel</button>
+          <button disabled={busy} onClick={submit} style={{ flex: 1, padding: '12px', borderRadius: '8px', border: 'none', background: '#FC8019', color: '#fff', fontWeight: '800', cursor: 'pointer' }}>{busy ? '…' : 'Approve'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Set a new manager password. `forced` = shown full-screen after logging in with the old, published password.
+function ChangeManagerPassword({ forced = false, onDone }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [msg, setMsg] = useState(null);
+  const field = { width: '100%', padding: '10px', borderRadius: '8px', border: '1.5px solid rgba(255,255,255,0.2)', background: '#122B45', color: '#fff', fontSize: '15px', boxSizing: 'border-box', marginBottom: '8px' };
+  const save = async () => {
+    if (!forced && !(await isManagerPassword(current))) { setMsg({ err: true, text: 'Current password is wrong.' }); return; }
+    const problem = passwordProblem(next);
+    if (problem) { setMsg({ err: true, text: problem }); return; }
+    if (next !== again) { setMsg({ err: true, text: 'The two new passwords do not match.' }); return; }
+    try { await setManagerPassword(next); } catch (e) { setMsg({ err: true, text: e.message }); return; }
+    setCurrent(''); setNext(''); setAgain('');
+    setMsg({ err: false, text: '✅ Manager password changed. Use the new one from now on.' });
+    if (onDone) onDone();
+  };
+  const form = (
+    <div>
+      {!forced && <input type="password" placeholder="Current manager password" value={current} onChange={e => setCurrent(e.target.value)} style={field} />}
+      <input type="password" placeholder="New password (at least 6 characters)" value={next} onChange={e => setNext(e.target.value)} style={field} />
+      <input type="password" placeholder="Type the new password again" value={again} onChange={e => setAgain(e.target.value)} onKeyDown={e => e.key === 'Enter' && save()} style={field} />
+      {msg && <div style={{ fontSize: '13px', color: msg.err ? '#EF5350' : '#69F0AE', marginBottom: '8px' }}>{msg.text}</div>}
+      <button onClick={save} style={{ width: '100%', padding: '11px', borderRadius: '8px', border: 'none', background: '#FC8019', color: '#fff', fontWeight: '800', fontSize: '14px', cursor: 'pointer' }}>Save new password</button>
+      <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', marginTop: '8px' }}>Saved only on this device, in scrambled form. Don't use your phone number.</div>
+    </div>
+  );
+  if (!forced) return form;
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2200, padding: '16px' }}>
+      <div style={{ background: '#0A1929', border: '2px solid #FC8019', borderRadius: '16px', padding: '28px', width: '100%', maxWidth: '380px' }}>
+        <div style={{ fontSize: '18px', fontWeight: '900', color: '#fff', marginBottom: '6px' }}>🔑 Set a new manager password</div>
+        <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.65)', marginBottom: '14px' }}>The old password was visible in the app's public code, so anyone could find it. Choose a new one to continue.</div>
+        {form}
+      </div>
+    </div>
+  );
+}
+
 function CafePOS() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isPublicMenuMode, setIsPublicMenuMode] = useState(() => {
@@ -639,6 +708,10 @@ function CafePOS() {
   const [staffMode, setStaffMode] = useState(true);
   const [managerPinInput, setManagerPinInput] = useState('');
   const [showManagerPinDialog, setShowManagerPinDialog] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [managerGate, setManagerGate] = useState(null); // { reason, resolve } while staff wait for the manager's password
+  const [discountUnlocked, setDiscountUnlocked] = useState(false);
+  const [cloudAccount, setCloudAccount] = useState(undefined); // undefined = checking, null = not signed in
   const [viewModeOverride, setViewModeOverride] = useState(() => localStorage.getItem('kaapfi_viewMode') || 'auto');
   const [windowMobile, setWindowMobile] = useState(() => window.innerWidth <= 768);
   const isMobile = viewModeOverride === 'auto' ? windowMobile : viewModeOverride === 'mobile';
@@ -1101,6 +1174,11 @@ function CafePOS() {
     refreshFolderBackup();
   };
 
+  useEffect(() => {
+    if (IS_PUBLIC_MENU) return;
+    cloudUser().then(u => setCloudAccount(u || null)).catch(() => setCloudAccount(null));
+  }, []);
+
   // PUBLIC MENU MODE - real-time Firebase listeners (no login needed)
   useEffect(() => {
     if (!isPublicMenuMode) return;
@@ -1478,12 +1556,14 @@ function CafePOS() {
     prevOrderCountRef.current = activeCount;
   }, [orders]); // eslint-disable-line
 
-  const handleLogin = (role = 'manager') => {
+  const handleLogin = async (role = 'manager') => {
     if (role === 'manager') {
-      if (loginInput === CAFE_PASSWORD) {
+      const result = await checkManagerPassword(loginInput);
+      if (result !== 'wrong') {
         setIsLoggedIn(true); setStaffMode(false);
         localStorage.setItem('kaapfi_loggedIn', 'manager');
         setLoginError(''); setLoginInput('');
+        if (result === 'ok-must-change') setMustChangePassword(true);
       } else { setLoginError('❌ Wrong manager password'); }
     } else {
       const pin = settings.staffPin || '1234';
@@ -1493,6 +1573,22 @@ function CafePOS() {
         setLoginError(''); setLoginInput('');
       } else { setLoginError('❌ Wrong staff PIN'); }
     }
+  };
+  // A discount approval covers one order only: emptying the cart (paying, switching table) locks it again
+  useEffect(() => {
+    if (currentOrder.length === 0) { setDiscountUnlocked(false); setManualDiscountValue(0); }
+  }, [currentOrder.length]);
+
+  // In staff mode, money-changing actions need the manager's password typed on the spot.
+  const requireManager = (reason) => staffMode ? new Promise(resolve => setManagerGate({ reason, resolve })) : Promise.resolve(true);
+  const actor = () => (staffMode ? 'staff, approved by manager' : 'manager');
+
+  const unlockManager = async () => {
+    const result = await checkManagerPassword(managerPinInput);
+    setManagerPinInput('');
+    if (result === 'wrong') { alert('Wrong password'); return; }
+    setStaffMode(false); setShowManagerPinDialog(false);
+    if (result === 'ok-must-change') setMustChangePassword(true);
   };
   const handleLogout = () => { setIsLoggedIn(false); localStorage.removeItem('kaapfi_loggedIn'); setCurrentOrder([]); };
 
@@ -1571,6 +1667,11 @@ function CafePOS() {
   const updateQuantity = (id, qty) => { if (qty <= 0) removeFromOrder(id); else setCurrentOrder(currentOrder.map(o => o.id === id ? { ...o, quantity: qty } : o)); };
 
   const subtotal = currentOrder.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  // An unpaid open bill on the selected table: new items join it, and Complete & Paid settles all of it
+  const pendingTableBill = selectedTable && selectedTable !== 'T/A' && selectedTable !== 'WAIT'
+    ? orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered' && o.paymentStatus !== 'paid' && o.firebaseDocId)
+    : null;
+  const pendingTableBillTotal = pendingTableBill ? (pendingTableBill.items || []).reduce((s, i) => s + (i.price || 0) * (i.quantity || 1), 0) : 0;
   const manualDiscount = manualDiscountType === 'flat' ? parseFloat(manualDiscountValue) || 0 : (subtotal * (parseFloat(manualDiscountValue) || 0) / 100);
   const promoDiscount = appliedPromo ? (appliedPromo.discountType === 'flat' ? appliedPromo.discountValue : (subtotal * appliedPromo.discountValue / 100)) : 0;
   const loyaltyRedemption = (parseInt(redeemPoints) || 0) * settings.loyaltyPointValue;
@@ -1606,13 +1707,14 @@ function CafePOS() {
       tableNumber: selectedTable || null,
       paymentStatus: paidStatus,
       specialInstructions: specialInstructions || '',
+      ...(totalDiscount > 0 ? { discountBy: actor() } : {}),
     };
   };
 
   const clearOrderForm = () => {
     setCurrentOrder([]); setCustomerName(''); setCustomerPhone(''); setCustomerData(null);
     setCustomerOrders([]); setPaymentMethod('cash'); setManualDiscountValue(0);
-    setPromoCode(''); setAppliedPromo(null); setRedeemPoints(0);
+    setPromoCode(''); setAppliedPromo(null); setRedeemPoints(0); setDiscountUnlocked(false);
     setSelectedTable(null); setSpecialInstructions('');
   };
 
@@ -1779,7 +1881,7 @@ function CafePOS() {
   };
 
   const bulkDeleteBills = async () => {
-    if (deletePassword !== DELETE_PASSWORD) { alert('❌ Wrong password!'); return; }
+    if (!(await isManagerPassword(deletePassword))) { alert('❌ Wrong password!'); return; }
     if (selectedBills.length === 0) { alert('Select bills'); return; }
     for (const id of selectedBills) { const order = orders.find(o => o.id === id); if (order?.firebaseDocId) await deleteOrderFromFirebase(order.firebaseDocId); }
     setSelectedBills([]); setShowDeletePassword(null); setDeletePassword('');
@@ -1787,7 +1889,7 @@ function CafePOS() {
   };
 
   const bulkDeletePromos = async () => {
-    if (deletePassword !== DELETE_PASSWORD) { alert('❌ Wrong password!'); return; }
+    if (!(await isManagerPassword(deletePassword))) { alert('❌ Wrong password!'); return; }
     if (selectedPromos.length === 0) { alert('Select codes'); return; }
     const filtered = promoCodes.filter((_, i) => !selectedPromos.includes(i));
     await savePromosToCloud(filtered);
@@ -1796,7 +1898,7 @@ function CafePOS() {
   };
 
   const bulkDeleteMenu = async () => {
-    if (deletePassword !== DELETE_PASSWORD) { alert('❌ Wrong password!'); return; }
+    if (!(await isManagerPassword(deletePassword))) { alert('❌ Wrong password!'); return; }
     if (selectedMenuItems.length === 0) { alert('Select items'); return; }
     const filtered = menuItems.filter(m => !selectedMenuItems.includes(m.id));
     // Keep a copy of every removed menu item
@@ -2329,7 +2431,7 @@ function CafePOS() {
   const tName = (t) => t === 'T/A' ? (settings.takeawayLabel || 'Takeaway') : t === 'WAIT' ? 'Waiting' : ((settings.tableNames || {})[t] || `T${t}`);
 
   if (ownerMode) {
-    return <OwnerReports password={CAFE_PASSWORD} exitLabel="Back to the billing app"
+    return <OwnerReports exitLabel="Back to the billing app"
       onExit={() => { localStorage.removeItem('kaapfi_deviceRole'); setOwnerMode(false); }} />;
   }
   if (setupState === 'checking') return <div style={{ minHeight: '100vh', background: '#FC8019' }} />;
@@ -2462,7 +2564,7 @@ function CafePOS() {
                 await deleteOrderFromFirebase(order.firebaseDocId);
               } else {
                 // Keep what the bill looked like before the edit
-                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0 }];
+                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, by: actor() }];
                 await apiWrite('update', 'orders/' + order.firebaseDocId, { items: editingOrderItems, subtotal: newTotal, total: newTotal, editHistory });
               }
               alert('✅ Order updated!');
@@ -2652,6 +2754,8 @@ function CafePOS() {
         </div>
       </header>}
 
+      {mustChangePassword && <ChangeManagerPassword forced onDone={() => setMustChangePassword(false)} />}
+      {managerGate && <ManagerApproval reason={managerGate.reason} onResult={(ok) => { managerGate.resolve(ok); setManagerGate(null); }} />}
       {/* Manager PIN unlock dialog */}
       {showManagerPinDialog && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000 }}>
@@ -2660,12 +2764,12 @@ function CafePOS() {
             <div style={{ fontSize: '18px', fontWeight: '900', color: '#fff', marginBottom: '4px' }}>Manager Access</div>
             <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)', marginBottom: '20px' }}>Enter manager password</div>
             <input type="password" value={managerPinInput} onChange={e => setManagerPinInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { if (managerPinInput === CAFE_PASSWORD) { setStaffMode(false); setShowManagerPinDialog(false); setManagerPinInput(''); } else { alert('Wrong password'); setManagerPinInput(''); } } }}
+              onKeyDown={e => { if (e.key === 'Enter') { unlockManager(); } }}
               placeholder="Password" autoFocus
               style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1.5px solid rgba(255,255,255,0.2)', background: '#122B45', color: '#fff', fontSize: '16px', textAlign: 'center', boxSizing: 'border-box', marginBottom: '12px' }} />
             <div style={{ display: 'flex', gap: '10px' }}>
               <button onClick={() => { setShowManagerPinDialog(false); setManagerPinInput(''); }} style={{ flex: 1, padding: '12px', borderRadius: '8px', border: '1.5px solid rgba(255,255,255,0.2)', background: 'transparent', color: '#fff', fontWeight: '700', cursor: 'pointer', fontSize: '14px' }}>Cancel</button>
-              <button onClick={() => { if (managerPinInput === CAFE_PASSWORD) { setStaffMode(false); setShowManagerPinDialog(false); setManagerPinInput(''); } else { alert('Wrong password'); setManagerPinInput(''); } }} style={{ flex: 1, padding: '12px', borderRadius: '8px', border: 'none', background: '#FC8019', color: '#fff', fontWeight: '800', cursor: 'pointer', fontSize: '14px' }}>Unlock</button>
+              <button onClick={() => { unlockManager(); }} style={{ flex: 1, padding: '12px', borderRadius: '8px', border: 'none', background: '#FC8019', color: '#fff', fontWeight: '800', cursor: 'pointer', fontSize: '14px' }}>Unlock</button>
             </div>
           </div>
         </div>
@@ -2769,7 +2873,7 @@ function CafePOS() {
                         <div style={{ fontSize: '11px', fontWeight: '700', color: isSelected ? 'rgba(255,255,255,0.9)' : '#69F0AE', marginTop: '2px' }}>{isSelected ? 'Ordering' : 'Free'}</div>
                       )}
                       {occupied && !isSelected && (
-                        <button onClick={(e) => { e.stopPropagation(); const u = { ...tableStatus, [t]: 'available' }; setTableStatus(u); saveTableStatusToCloud(u); }}
+                        <button onClick={async (e) => { e.stopPropagation(); const hasOpenBill = orders.some(o => String(o.tableNumber) === String(t) && (o.status || 'new') !== 'delivered'); if (hasOpenBill && !(await requireManager('free a table that still has an open bill'))) return; const u = { ...tableStatus, [t]: 'available' }; setTableStatus(u); saveTableStatusToCloud(u); }}
                           style={{ marginTop: '6px', fontSize: '9px', fontWeight: '800', background: 'rgba(230,74,25,0.3)', color: '#FC8019', border: '1px solid #FC8019', borderRadius: '4px', padding: '2px 8px', cursor: 'pointer' }}>
                           Free Up
                         </button>
@@ -2862,7 +2966,7 @@ function CafePOS() {
                               {openBills.length > 1 ? (n === 0 ? 'Bill 1' : `Bill ${n + 1} · added later`) : 'Bill'}{bill.kotNumber ? ` · KOT #${bill.kotNumber}` : ''}
                             </div>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                              {!paid && <button onClick={() => { setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
+                              {!paid && <button onClick={async () => { if (!(await requireManager('change items on a bill'))) return; setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
                               <div style={{ fontSize: '13px', fontWeight: '900', color: '#fff', background: paid ? '#1B5E20' : '#B71C1C', padding: '3px 12px', borderRadius: '20px' }}>
                                 {paid ? '✅ PAID' : '🔴 PENDING'} · ₹{billTotal}
                               </div>
@@ -3003,12 +3107,16 @@ function CafePOS() {
                 <>
                   <div style={{ marginBottom: '10px', padding: '10px', background: '#0F2236', borderRadius: '8px' }}>
                     <label style={{ fontSize: '11px', fontWeight: '700', color: '#FFD54F' }}>💰 Manual Discount</label>
+                    {staffMode && !discountUnlocked ? (
+                      <button onClick={async () => { if (await requireManager('give a discount')) setDiscountUnlocked(true); }} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px', background: 'rgba(255,213,79,0.1)', color: '#FFD54F', border: '1px dashed rgba(255,213,79,0.5)', borderRadius: '4px', fontSize: '12px', fontWeight: '700', cursor: 'pointer' }}>🔒 Discount needs the manager's password</button>
+                    ) : (
                     <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
                       <select value={manualDiscountType} onChange={(e) => setManualDiscountType(e.target.value)} style={{ padding: '6px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.2)', fontSize: '12px', background: '#1a3a5c', color: '#fff' }}>
                         <option value="flat">₹</option><option value="percent">%</option>
                       </select>
                       <input type="number" value={manualDiscountValue} onChange={(e) => setManualDiscountValue(e.target.value)} placeholder="0" style={{ flex: 1, padding: '6px', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.2)', fontSize: '12px', background: '#1a3a5c', color: '#fff' }} />
                     </div>
+                    )}
                   </div>
                   <div style={{ borderTop: '1px dashed rgba(255,255,255,0.2)', paddingTop: '10px', marginBottom: '12px', fontSize: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: '#c8e0f4' }}><span>Subtotal</span><span>₹{subtotal}</span></div>
@@ -3070,7 +3178,7 @@ function CafePOS() {
                     }} style={{ padding: '10px', background: '#0F2236', color: '#FC8019', border: '2px solid #FC8019', borderRadius: '6px', fontWeight: '700', cursor: 'pointer', fontSize: '12px' }}>🖨️ Print</button>
                     <button onClick={sendWhatsApp} style={{ padding: '10px', background: '#25D366', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '700', cursor: 'pointer', fontSize: '12px' }}>📱 WhatsApp</button>
                   </div>
-                  <button disabled={isSubmittingOrder} style={{ width: '100%', padding: isMobile ? '18px' : '14px', background: isSubmittingOrder ? '#555' : 'linear-gradient(135deg, #4CAF50 0%, #2E7D32 100%)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '800', cursor: isSubmittingOrder ? 'not-allowed' : 'pointer', fontSize: isMobile ? '17px' : '15px', marginBottom: '8px', opacity: isSubmittingOrder ? 0.7 : 1 }} onClick={() => { completeOrder(); if(isMobile) setShowMobileCart(false); }}>{isSubmittingOrder ? '⏳ Saving...' : `✅ Complete & Paid • ₹${total.toFixed(0)}`}</button>
+                  <button disabled={isSubmittingOrder} style={{ width: '100%', padding: isMobile ? '18px' : '14px', background: isSubmittingOrder ? '#555' : 'linear-gradient(135deg, #4CAF50 0%, #2E7D32 100%)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '800', cursor: isSubmittingOrder ? 'not-allowed' : 'pointer', fontSize: isMobile ? '17px' : '15px', marginBottom: '8px', opacity: isSubmittingOrder ? 0.7 : 1 }} onClick={() => { completeOrder(); if(isMobile) setShowMobileCart(false); }}>{isSubmittingOrder ? '⏳ Saving...' : pendingTableBill ? `✅ Complete & Paid • ₹${(pendingTableBillTotal + total).toFixed(0)} (₹${pendingTableBillTotal.toFixed(0)} earlier + ₹${total.toFixed(0)} new)` : `✅ Complete & Paid • ₹${total.toFixed(0)}`}</button>
                   <button disabled={isSubmittingOrder} style={{ width: '100%', padding: isMobile ? '16px' : '12px', background: isSubmittingOrder ? '#555' : 'linear-gradient(135deg, #FF9800 0%, #E65100 100%)', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '800', cursor: isSubmittingOrder ? 'not-allowed' : 'pointer', fontSize: isMobile ? '15px' : '14px', opacity: isSubmittingOrder ? 0.7 : 1 }} onClick={() => { placeOrderPending(); if(isMobile) setShowMobileCart(false); }}>{isSubmittingOrder ? '⏳ Saving...' : `⏳ Place Order — Pay Later • ₹${total.toFixed(0)}`}</button>
                 </>
               )}
@@ -3151,6 +3259,32 @@ function CafePOS() {
               </div>
             )}
 
+            {/* ── BILLS TO REVIEW: edits, discounts and removed bills for this day ── */}
+            {(() => {
+              const edited = selectedDateOrders.filter(o => (o.editHistory || []).length > 0);
+              const discounted = selectedDateOrders.filter(o => (o.totalDiscount || 0) > 0);
+              const removed = deletedOrders.filter(o => getISODate(o.timestamp) === summaryDate);
+              const t = (iso) => iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
+              const label = (o) => `${o.kotNumber ? `KOT #${o.kotNumber}` : 'Bill'}${o.tableNumber ? ` · ${tName(o.tableNumber)}` : ''}`;
+              const rows = [
+                ...edited.flatMap(o => (o.editHistory || []).map(h => ({ key: o.id + h.at, at: h.at, text: `${label(o)} — items changed: ₹${Math.round(h.total)} → ₹${Math.round(o.total || 0)}`, by: h.by }))),
+                ...discounted.map(o => ({ key: o.id + 'd', at: o.timestamp, text: `${label(o)} — discount ₹${Math.round(o.totalDiscount)} on ₹${Math.round(o.subtotal || 0)}`, by: o.discountBy })),
+                ...removed.map(o => ({ key: o.firebaseDocId, at: o.deletedAt, text: `${label(o)} — bill of ₹${Math.round(o.total || 0)} removed from sales`, by: '' })),
+              ].sort((a, b) => (a.at || '') < (b.at || '') ? 1 : -1);
+              return (
+                <div style={{ background: '#122B45', padding: '20px', borderRadius: '12px', marginTop: '20px', border: rows.length ? '1px solid rgba(255,213,79,0.5)' : 'none' }}>
+                  <h3 style={{ fontSize: '16px', margin: '0 0 4px', color: '#FFD54F' }}>🔎 Bills to review ({rows.length})</h3>
+                  <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', marginBottom: '10px' }}>Every bill that was changed, discounted or removed on this day.</div>
+                  {rows.length === 0 ? <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)' }}>Nothing changed, discounted or removed.</div> : rows.map(r => (
+                    <div key={r.key} style={{ padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.06)', fontSize: '13px', color: '#fff' }}>
+                      {r.text}
+                      <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)' }}>{t(r.at)}{r.by ? ` · by ${r.by}` : ''}</div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+
             {/* ── DAY-END CLOSING REPORT ── */}
             {(() => {
               const dateLabel = new Date(summaryDate).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -3208,6 +3342,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                       <button disabled={reportSync.busy} onClick={async () => {
                         const r = await runReportSync(true);
                         alert(r.status === 'ok' ? (r.uploaded.length ? `✅ Report uploaded for: ${r.uploaded.join(', ')}` : '✅ Already up to date — nothing new to upload')
+                          : r.status === 'not-connected' ? '☁️ This device is not signed in to the cloud. Sign in under Monitor → Cloud account, then upload again.'
                           : r.status === 'offline' ? '📵 No internet. The report will upload by itself when the device is online.'
                           : `❌ Upload failed (${r.error || r.status}). It will retry automatically.`);
                       }} style={{ padding: '10px 20px', background: '#1976D2', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '800', cursor: 'pointer', fontSize: '14px', opacity: reportSync.busy ? 0.6 : 1 }}>{reportSync.busy ? 'Uploading…' : '☁️ Upload report now'}</button>
@@ -3659,7 +3794,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                                 <button onClick={() => setViewBillOrder(order)} style={{ padding: '7px 12px', background: 'rgba(252,128,25,0.15)', color: '#FC8019', border: '1.5px solid #FC8019', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '900' }}>👁 View</button>
                                 <button onClick={() => printBill(order)} style={{ padding: '7px 10px', background: 'rgba(105,240,174,0.12)', color: '#69F0AE', border: '1.5px solid #69F0AE', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>🖨️ Bill</button>
-                                <button onClick={() => { setEditingOrderId(order.id); setEditingOrderItems([...(order.items||[])]); }} style={{ padding: '7px 10px', background: 'rgba(33,150,243,0.12)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit</button>
+                                <button onClick={async () => { if (!(await requireManager('change items on a bill'))) return; setEditingOrderId(order.id); setEditingOrderItems([...(order.items||[])]); }} style={{ padding: '7px 10px', background: 'rgba(33,150,243,0.12)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit</button>
                                 {!isPaid && (() => {
                                   const chosenMethod = billsPayMethod[order.id] || order.paymentMethod || 'cash';
                                   return (
@@ -3956,15 +4091,15 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                   <div style={{ fontSize: '48px', marginBottom: '8px' }}>🔒</div>
                   <h3 style={{ fontSize: '20px', fontWeight: '800', margin: '0 0 6px', color: '#fff' }}>Export Contacts</h3>
                   <p style={{ fontSize: '13px', color: '#c8e0f4', margin: '0 0 20px' }}>Enter password to download {allCustomers.filter(c=>c.phone).length} customer contacts</p>
-                  <input autoFocus type="password" placeholder="Enter password" value={contactExportPass} onChange={e => setContactExportPass(e.target.value)} onKeyPress={e => {
+                  <input autoFocus type="password" placeholder="Enter password" value={contactExportPass} onChange={e => setContactExportPass(e.target.value)} onKeyPress={async e => {
                     if (e.key !== 'Enter') return;
-                    if (contactExportPass !== DELETE_PASSWORD) { alert('❌ Wrong password'); setContactExportPass(''); return; }
+                    if (!(await isManagerPassword(contactExportPass))) { alert('❌ Wrong password'); setContactExportPass(''); return; }
                     // trigger download
                     document.getElementById('contactExportTrigger').click();
                   }} style={{ width: '100%', padding: '12px', border: '2px solid #1565C0', borderRadius: '8px', fontSize: '16px', boxSizing: 'border-box', marginBottom: '12px', fontWeight: '700' }} />
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                    <button id="contactExportTrigger" onClick={() => {
-                      if (contactExportPass !== DELETE_PASSWORD) { alert('❌ Wrong password'); setContactExportPass(''); return; }
+                    <button id="contactExportTrigger" onClick={async () => {
+                      if (!(await isManagerPassword(contactExportPass))) { alert('❌ Wrong password'); setContactExportPass(''); return; }
                       const rows = allCustomers.filter(c => c.phone);
                       const csv = 'Name,Phone,Total Orders,Total Spent,Loyalty Points,Last Order\n' +
                         rows.map(c => `"${c.name || ''}","${c.phone}",${c.totalOrders||0},${c.totalSpent||0},${c.loyaltyPoints||0},"${c.lastOrder||''}"`).join('\n');
@@ -3975,8 +4110,8 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                       setShowContactExport(false); setContactExportPass('');
                       alert(`✅ Downloaded ${rows.length} contacts!`);
                     }} style={{ padding: '12px 24px', background: '#1565C0', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '800', fontSize: '14px', cursor: 'pointer' }}>📥 Download CSV</button>
-                    <button onClick={() => {
-                      if (contactExportPass !== DELETE_PASSWORD) { alert('❌ Wrong password'); setContactExportPass(''); return; }
+                    <button onClick={async () => {
+                      if (!(await isManagerPassword(contactExportPass))) { alert('❌ Wrong password'); setContactExportPass(''); return; }
                       const rows = allCustomers.filter(c => c.phone);
                       // Build a printable HTML page and open for PDF save
                       const html = `<html><head><title>Kaapfi Contacts</title><style>body{font-family:Arial;font-size:12px;padding:20px;}h1{font-size:18px;margin-bottom:4px;}p{color:#666;margin-bottom:16px;}table{width:100%;border-collapse:collapse;}th{background:#1565C0;color:#fff;padding:8px;text-align:left;font-size:11px;}td{padding:7px 8px;border-bottom:1px solid #eee;font-size:11px;}tr:nth-child(even){background:#f5f5f5;}</style></head><body><h1>Kaapfi 90's — Customer Contacts</h1><p>Exported: ${new Date().toLocaleDateString('en-IN')} · Total: ${rows.length} customers</p><table><thead><tr><th>#</th><th>Name</th><th>Phone</th><th>Orders</th><th>Spent</th><th>Points</th></tr></thead><tbody>${rows.map((c,i)=>`<tr><td>${i+1}</td><td>${c.name||'-'}</td><td>${c.phone}</td><td>${c.totalOrders||0}</td><td>₹${c.totalSpent||0}</td><td>${c.loyaltyPoints||0}</td></tr>`).join('')}</tbody></table></body></html>`;
@@ -4033,8 +4168,8 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                 <div style={{ fontSize: '64px' }}>🔒</div>
                 <h2 style={{ color: '#fff', fontSize: '24px', margin: '12px 0' }}>Marketing Dashboard</h2>
                 <p style={{ color: '#c8e0f4', fontSize: '14px', marginBottom: '20px', fontWeight: '600' }}>Password required to access analytics</p>
-                <input type="password" placeholder="Enter password" value={marketingPassword} onChange={(e) => setMarketingPassword(e.target.value)} onKeyPress={(e) => { if (e.key === 'Enter') { if (marketingPassword === DELETE_PASSWORD) { setMarketingUnlocked(true); setMarketingPassword(''); } else { alert('❌ Wrong password'); setMarketingPassword(''); } } }} style={{ width: '100%', padding: '14px', border: '2px solid #FC8019', borderRadius: '8px', fontSize: '16px', marginBottom: '12px', boxSizing: 'border-box', color: '#000', fontWeight: '700' }} />
-                <button onClick={() => { if (marketingPassword === DELETE_PASSWORD) { setMarketingUnlocked(true); setMarketingPassword(''); } else { alert('❌ Wrong password'); setMarketingPassword(''); } }} style={{ width: '100%', padding: '14px', background: '#FC8019', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '700', fontSize: '14px' }}>UNLOCK →</button>
+                <input type="password" placeholder="Enter password" value={marketingPassword} onChange={(e) => setMarketingPassword(e.target.value)} onKeyPress={async (e) => { if (e.key === 'Enter') { if ((await isManagerPassword(marketingPassword))) { setMarketingUnlocked(true); setMarketingPassword(''); } else { alert('❌ Wrong password'); setMarketingPassword(''); } } }} style={{ width: '100%', padding: '14px', border: '2px solid #FC8019', borderRadius: '8px', fontSize: '16px', marginBottom: '12px', boxSizing: 'border-box', color: '#000', fontWeight: '700' }} />
+                <button onClick={async () => { if ((await isManagerPassword(marketingPassword))) { setMarketingUnlocked(true); setMarketingPassword(''); } else { alert('❌ Wrong password'); setMarketingPassword(''); } }} style={{ width: '100%', padding: '14px', background: '#FC8019', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '700', fontSize: '14px' }}>UNLOCK →</button>
               </div>
             ) : (
               <>
@@ -5457,6 +5592,22 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                   🔄 Force Restore from Backup
                 </button>
 
+                {/* Cloud account: needed for the nightly report upload */}
+                {CLOUD_SIGNIN_READY && <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ fontSize: '13px', fontWeight: '800', color: '#fff' }}>☁️ Cloud account (for the night report)</div>
+                  {cloudAccount === undefined ? <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.5)', marginTop: '6px' }}>Checking…</div>
+                    : cloudAccount ? (
+                      <div style={{ fontSize: '12px', color: '#69F0AE', marginTop: '6px' }}>✅ Signed in as {cloudAccount.email}.{' '}
+                        <button onClick={async () => { if (window.confirm('Sign this device out of the cloud? The night report will stop uploading until you sign in again.')) { await cloudSignOut(); setCloudAccount(null); } }} style={{ background: 'none', border: 'none', color: '#8fb8dc', textDecoration: 'underline', cursor: 'pointer', fontSize: '12px' }}>Sign out</button>
+                      </div>
+                    ) : (
+                      <div style={{ maxWidth: '360px', marginTop: '8px' }}>
+                        <div style={{ fontSize: '12px', color: '#FFD54F', marginBottom: '8px' }}>⚠ Not signed in. Sign in once so this device can upload the night report.</div>
+                        <CloudLogin dark onSignedIn={(u) => { setCloudAccount(u); runReportSync(); }} buttonLabel="Sign in to cloud" />
+                      </div>
+                    )}
+                </div>}
+
                 {/* Full on-device data backup */}
                 <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
                   <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.6)', marginBottom: '10px' }}>App version: {buildInfo.label}</div>
@@ -5655,6 +5806,10 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                   <input type="text" maxLength="8" value={settings.staffPin || '1234'} onChange={(e) => updateSettings({ ...settings, staffPin: e.target.value })} style={{ width: '120px', padding: '8px', borderRadius: '6px', border: '1.5px solid #90CAF9', background: 'rgba(0,0,0,0.4)', color: '#fff', fontWeight: '700', fontSize: '16px', letterSpacing: '4px', textAlign: 'center' }} />
                 </div>
                 <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)' }}>Staff see only Order, Kitchen, Bills tabs. Manager password gives full access.</div>
+              </div>
+              <div style={{ padding: '14px', background: 'rgba(252,128,25,0.08)', borderRadius: '8px', marginTop: '10px', border: '1px solid rgba(252,128,25,0.3)' }}>
+                <div style={{ fontSize: '13px', fontWeight: '700', color: '#FC8019', marginBottom: '10px' }}>🔑 Manager Password</div>
+                <ChangeManagerPassword />
               </div>
               <div style={{ padding: '14px', background: 'rgba(33,150,243,0.08)', borderRadius: '8px', marginTop: '10px', border: '1px solid rgba(33,150,243,0.3)' }}>
                 <div style={{ fontSize: '13px', fontWeight: '700', color: '#fff', marginBottom: '10px' }}>🖨️ Mac / Laptop Printer Setup</div>

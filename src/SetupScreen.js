@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { runSetup, setupFromBackup, markSetupDone } from './sync';
 import { backupSupported, restoreFromFolder } from './backup';
+import { cloudUser, CLOUD_SIGNIN_READY } from './cloud';
+import CloudLogin from './CloudLogin';
 
 const page = { minHeight: '100vh', background: 'linear-gradient(135deg, #FC8019 0%, #E64A19 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'system-ui, sans-serif', padding: '20px' };
 const card = { background: '#fff', padding: '36px 32px', borderRadius: '16px', maxWidth: '460px', width: '100%', textAlign: 'center', color: '#000' };
@@ -9,7 +11,7 @@ const note = { fontSize: '13px', color: '#555', lineHeight: 1.5, margin: '8px 0 
 
 // First run on a device: copies the café's data onto it once. After this the POS never needs the internet.
 export default function SetupScreen({ autoStart, onDone, onOwner }) {
-  const [phase, setPhase] = useState(autoStart ? 'running' : 'choose'); // choose | running | no-menu | error
+  const [phase, setPhase] = useState(autoStart ? 'running' : 'choose'); // choose | login | running | no-menu | error
   const [error, setError] = useState('');
   const fileRef = useRef(null);
   const started = useRef(false);
@@ -59,12 +61,18 @@ export default function SetupScreen({ autoStart, onDone, onOwner }) {
 
         {phase === 'choose' && (<>
           <p style={note}>Choose how this device will be used.</p>
-          <button style={btn('#FC8019')} onClick={() => start()}>This is the café billing device</button>
+          <button style={btn('#FC8019')} onClick={async () => { if (!CLOUD_SIGNIN_READY || await cloudUser().catch(() => null)) start(); else setPhase('login'); }}>This is the café billing device</button>
           <p style={note}>Copies your menu, settings and customers onto this device once. After that, billing works with no internet.</p>
           <button style={btn('#1a1a2e')} onClick={onOwner}>I'm the owner — show me reports</button>
           <p style={note}>Shows the night reports uploaded by the café device. Nothing is stored here.</p>
           <p style={{ ...note, fontWeight: 700, marginTop: '16px' }}>Was the app uninstalled or reset on this computer?</p>
           {restoreButtons}
+        </>)}
+
+        {phase === 'login' && (<>
+          <p style={{ ...note, marginBottom: '14px' }}>Sign in with the café's cloud account to copy your menu, settings and customers onto this device.</p>
+          <CloudLogin onSignedIn={() => start()} buttonLabel="Sign in and set up" />
+          <button style={btn('#eee', '#333')} onClick={() => setPhase('choose')}>Back</button>
         </>)}
 
         {phase === 'running' && (<>
