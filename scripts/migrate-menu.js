@@ -4,7 +4,7 @@ const { initializeApp } = require('firebase/app');
 const { getFirestore, doc, getDoc, setDoc } = require('firebase/firestore');
 
 const firebaseConfig = {
-  apiKey: 'AIzaSy8tI9k7VqskCABCwGMl6OY_PCkuXj80Nxc',
+  apiKey: 'AIzaSyBtI9k7VqskcABCwGM16OY_PCkuXj80Nxc',
   authDomain: 'kaapfi-pos.firebaseapp.com',
   projectId: 'kaapfi-pos',
   storageBucket: 'kaapfi-pos.firebasestorage.app',

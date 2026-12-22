@@ -1,4 +1,4 @@
-const API_KEY = process.env.FIREBASE_API_KEY || 'AIzaSy8tI9k7VqskCABCwGMl6OY_PCkuXj80Nxc';
+const API_KEY = process.env.FIREBASE_API_KEY || 'AIzaSyBtI9k7VqskcABCwGM16OY_PCkuXj80Nxc';
 const PROJECT = 'kaapfi-pos';
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
 

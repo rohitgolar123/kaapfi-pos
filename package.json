@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.7.0",
-  "releaseName": "Security: new manager password, manager approval for edits and discounts",
+  "version": "6.8.0",
+  "releaseName": "Cloud sign-in for night report and owner reports",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

@@ -5,7 +5,7 @@ import { getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: "AIzaSy8tI9k7VqskCABCwGMl6OY_PCkuXj80Nxc",
+  apiKey: "AIzaSyBtI9k7VqskcABCwGM16OY_PCkuXj80Nxc",
   authDomain: "kaapfi-pos.firebaseapp.com",
   projectId: "kaapfi-pos",
   storageBucket: "kaapfi-pos.firebasestorage.app",
@@ -22,9 +22,8 @@ export const cloudDb = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
 });
 
-// Switched on once the project's real web API key is in firebaseConfig and the owner's cloud account exists.
-// Until then the sign-in screens stay hidden (the key above is not accepted by Firebase sign-in).
-export const CLOUD_SIGNIN_READY = false;
+// Cloud sign-in screens on/off. Off only matters while no cloud account exists.
+export const CLOUD_SIGNIN_READY = true;
 
 // One cloud account (created by the owner in the Firebase console). The sign-in is remembered on each device.
 export const cloudAuth = getAuth(app);

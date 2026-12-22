@@ -1,11 +1,10 @@
 rules_version = '2';
 
 // Only the café's own cloud account can read or write anything.
-// Replace PASTE_OWNER_UID_HERE with the User UID shown in Firebase console → Authentication → Users.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == 'PASTE_OWNER_UID_HERE';
+      allow read, write: if request.auth != null && request.auth.uid == 'V6VbL0Z98LP8fnbhsVfU2MNcZ9B2';
     }
   }
 }
