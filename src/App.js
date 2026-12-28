@@ -3491,7 +3491,7 @@ ${topCats.length > 0 ? `ðŸ“¦ *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: â
           </div>
         )}
 
-        {activeTab === 'stockmessage' && <StockMessage inventory={inventory} cafeName={settings.cafeName} />}
+        {activeTab === 'stockmessage' && <StockMessage cafeName={settings.cafeName} />}
 
         {activeTab === 'inventory' && (
           <div>

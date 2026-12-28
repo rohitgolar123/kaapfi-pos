@@ -10,17 +10,22 @@ const small = { fontSize: '12px', color: '#c8e0f4' };
 const cols = { display: 'grid', gridTemplateColumns: 'minmax(90px, 2fr) minmax(56px, 1fr) minmax(56px, 1fr) minmax(68px, 1fr) 36px', gap: '6px', alignItems: 'center' };
 
 const listRef = () => doc(db, 'appData', 'stockMessage');
-const startUnit = (u) => (u === 'g' ? 'kg' : u === 'ml' ? 'L' : UNITS.includes(u) ? u : 'pcs');
+// The café's everyday items, in the order the owner gave them. Used until the list is first edited on a device.
+const DAILY_ITEMS = [
+  ['Coriander', 'g'], ['Onion', 'kg'], ['Oil', 'L'], ['Malabar Paratha', 'pcs'], ['Cold Brew Concentrate', 'L'], ['Ice', 'kg'],
+  ['Idli Batter', 'kg'], ['Chicken', 'kg'], ['Cheese', 'kg'], ['Butter', 'kg'], ['Wheat Pav', 'pcs'], ['Sandwich Bread', 'packets'],
+  ['Filter Coffee Powder', 'kg'], ['Paneer', 'kg'], ['Garlic', 'g'], ['Rabdi', 'kg'], ['Base Gravy', 'kg'], ['Chatpata Gravy', 'kg'], ['Makhni Gravy', 'kg'],
+];
 
-export default function StockMessage({ inventory, cafeName }) {
+export default function StockMessage({ cafeName }) {
   const [data, setData] = useState(null); // { items: [{ id, name, have, need, unit }], phone }
   const [newName, setNewName] = useState('');
 
   useEffect(() => {
-    // First time: take only the item names from inventory. Quantities start empty rather than guessed.
-    const fresh = () => ({ phone: '', items: inventory.map(i => ({ id: String(i.id), name: i.name, have: '', need: '', unit: startUnit(i.unit) })) });
+    // Quantities start empty rather than guessed.
+    const fresh = () => ({ phone: '', items: DAILY_ITEMS.map(([name, unit], n) => ({ id: `d${n + 1}`, name, have: '', need: '', unit })) });
     getDoc(listRef()).then(s => setData(s.exists() ? s.data() : fresh())).catch(() => setData(fresh()));
-  }, []); // eslint-disable-line
+  }, []);
 
   if (!data) return null;
 
