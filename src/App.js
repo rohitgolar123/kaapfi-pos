@@ -9,6 +9,7 @@ import { checkManagerPassword, isManagerPassword, setManagerPassword, passwordPr
 import SetupScreen from './SetupScreen';
 import buildInfo from './buildInfo.json';
 import OwnerReports from './OwnerReports';
+import StockMessage from './StockMessage';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
@@ -2868,6 +2869,7 @@ function CafePOS() {
           { id: 'order', icon: '🛒', label: 'New Order', staffVisible: true },
           { id: 'kitchen', icon: '👨‍🍳', label: 'Kitchen', staffVisible: true },
           { id: 'bills', icon: '🧾', label: 'Bills', staffVisible: true },
+          { id: 'stockmessage', icon: '📲', label: 'Stock Message', staffVisible: true },
           { id: 'summary', icon: '💼', label: 'Summary', staffVisible: false },
           { id: 'menu', icon: '🍽️', label: 'Menu', staffVisible: false },
           { id: 'customers', icon: '👥', label: 'Customers', staffVisible: false },
@@ -2900,7 +2902,7 @@ function CafePOS() {
               </>
             : <>
                 <span style={{ fontSize: '11px', fontWeight: '700', color: '#69F0AE', padding: '4px 8px', background: 'rgba(105,240,174,0.1)', borderRadius: '6px', border: '1px solid rgba(105,240,174,0.3)' }}>🔓 Manager</span>
-                <button onClick={() => { setStaffMode(true); if (!['order','kitchen','bills'].includes(activeTab)) setActiveTab('order'); }} style={{ padding: '8px 14px', border: '1.5px solid rgba(255,255,255,0.2)', background: 'transparent', color: 'rgba(255,255,255,0.45)', borderRadius: '8px', fontSize: '12px', fontWeight: '700', cursor: 'pointer', whiteSpace: 'nowrap' }}>Staff Mode</button>
+                <button onClick={() => { setStaffMode(true); if (!['order','kitchen','bills','stockmessage'].includes(activeTab)) setActiveTab('order'); }} style={{ padding: '8px 14px', border: '1.5px solid rgba(255,255,255,0.2)', background: 'transparent', color: 'rgba(255,255,255,0.45)', borderRadius: '8px', fontSize: '12px', fontWeight: '700', cursor: 'pointer', whiteSpace: 'nowrap' }}>Staff Mode</button>
               </>
           }
         </div>
@@ -3488,6 +3490,8 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
             )}
           </div>
         )}
+
+        {activeTab === 'stockmessage' && <StockMessage inventory={inventory} cafeName={settings.cafeName} />}
 
         {activeTab === 'inventory' && (
           <div>
