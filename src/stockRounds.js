@@ -32,7 +32,15 @@ export const isCounted = (item, round, now = Date.now()) => hasNumber(item.left)
 // Needed for tomorrow = daily level minus what is left. Without a daily level the need is typed by hand (see needTomorrow).
 export function withNeed(item) {
   if (!hasNumber(item.level) || !hasNumber(item.left)) return item;
-  return { ...item, need: String(Math.max(0, Math.round((Number(item.level) - Number(item.left)) * 100) / 100)) };
+  return { ...item, need: String(Math.max(0, Math.round((Number(item.level) - Number(item.left)) * 1000) / 1000)) };
+}
+// Changing kg to g (or L to ml) keeps the same amount: 0.5 kg becomes 500 g. Other units keep the number as typed.
+const TIMES = { 'kg>g': 1000, 'g>kg': 0.001, 'L>ml': 1000, 'ml>L': 0.001 };
+export function changeUnit(item, unit) {
+  const times = TIMES[`${item.unit}>${unit}`];
+  if (!times) return { ...item, unit };
+  const conv = (v) => (hasNumber(v) ? String(Math.round(Number(v) * times * 1e6) / 1e6) : v);
+  return { ...item, unit, left: conv(item.left), level: conv(item.level), need: conv(item.need), now: conv(item.now) };
 }
 export const countItem = (item, left, now = Date.now()) => withNeed({ ...item, left, at: left === '' ? 0 : now });
 // A need typed by hand is only for that day, so yesterday's order is never repeated by mistake.

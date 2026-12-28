@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db, doc, getDoc, setDoc } from './datastore';
-import { buildStockMessage, whatsAppLink, itemsFor, showTime, GROUPS } from './stockMessageText';
-import { ROUNDS, currentRound, workDay, isCounted, countItem, withNeed, needNow, needTomorrow, hasNumber } from './stockRounds';
+import { buildStockMessage, whatsAppLink, isComputer, WHATSAPP_WEB, itemsFor, showTime, GROUPS } from './stockMessageText';
+import { ROUNDS, currentRound, workDay, isCounted, countItem, changeUnit, withNeed, needNow, needTomorrow, hasNumber } from './stockRounds';
 
 // Daily stock checks: the team counts what is left, and one tap opens WhatsApp with the message already written.
 // Counts carry forward until they are counted again. Saved on this device; separate from the recipe-based inventory.
@@ -88,7 +88,7 @@ export default function StockMessage({ cafeName }) {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
         <label style={small}>Daily level<input aria-label={`${i.name} daily level`} type="number" min="0" step="any" inputMode="decimal" value={i.level} onChange={e => change(i.id, x => withNeed({ ...x, level: e.target.value }))} style={field} /></label>
-        <label style={small}>Unit<select aria-label={`${i.name} unit`} value={i.unit} onChange={e => change(i.id, x => ({ ...x, unit: e.target.value }))} style={{ ...field, fontSize: '14px' }}>{UNITS.map(u => <option key={u}>{u}</option>)}</select></label>
+        <label style={small}>Unit<select aria-label={`${i.name} unit`} value={i.unit} onChange={e => change(i.id, x => changeUnit(x, e.target.value))} style={{ ...field, fontSize: '14px' }}>{UNITS.map(u => <option key={u}>{u}</option>)}</select></label>
         <label style={small}>Comes from<select aria-label={`${i.name} comes from`} value={i.group} onChange={e => change(i.id, x => ({ ...x, group: e.target.value }))} style={{ ...field, fontSize: '14px' }}>{Object.entries(GROUPS).map(([id, g]) => <option key={id} value={id}>{g.label}</option>)}</select></label>
       </div>
       <label style={{ ...small, display: 'inline-flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}><input type="checkbox" checked={i.rush} onChange={e => change(i.id, x => ({ ...x, rush: e.target.checked }))} style={{ width: '20px', height: '20px' }} />Include in the 5 PM check</label>
@@ -143,6 +143,12 @@ export default function StockMessage({ cafeName }) {
         )}
 
         <button onClick={send} style={{ width: '100%', padding: '18px', background: '#25D366', color: '#06331a', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '17px', cursor: 'pointer' }}>📲 Send {round === 'rush' ? '5 PM check' : 'grocery summary'} on WhatsApp</button>
+        {isComputer() && (
+          <div style={{ ...small, display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginTop: '12px' }}>
+            <button onClick={() => window.open(WHATSAPP_WEB, '_blank')} style={{ ...plain, padding: '10px 14px' }}>Log in to WhatsApp (QR code)</button>
+            <span style={{ flex: '1 1 240px' }}>Only the first time: on your phone open WhatsApp → Linked devices → Link a device, then scan the code.</span>
+          </div>
+        )}
         <p style={{ ...small, textAlign: 'center' }}>{items.length - uncounted.length} of {items.length} counted</p>
         {message && <pre style={{ background: '#0A1929', borderRadius: '10px', padding: '16px', fontSize: '13px', color: '#c8e0f4', whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{message}</pre>}
       </>)}

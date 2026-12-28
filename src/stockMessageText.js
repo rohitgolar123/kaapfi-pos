@@ -45,10 +45,16 @@ export function buildStockMessage(data, round, cafeName, now = Date.now()) {
   ].filter(Boolean).join('\n\n');
 }
 
+// On a computer the message opens in WhatsApp Web, which logs in by scanning a QR code once. Phones and tablets use their WhatsApp app.
+export const WHATSAPP_WEB = 'https://web.whatsapp.com/';
+export const isComputer = (nav = navigator) => /Windows|Macintosh|CrOS|X11/.test(nav.userAgent) && !/Android|Mobile/.test(nav.userAgent)
+  && !(/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1); // an iPad calls itself a Mac
+
 // Empty phone → WhatsApp asks which chat or group. 10 digits → India. Returns null for a number that cannot be right.
-export function whatsAppLink(phone, text) {
+export function whatsAppLink(phone, text, computer = isComputer()) {
   let digits = String(phone || '').replace(/\D/g, '').replace(/^0+/, '');
   if (String(phone || '').trim() && (digits.length < 10 || digits.length > 15)) return null;
   if (digits.length === 10) digits = '91' + digits;
+  if (computer) return `${WHATSAPP_WEB}send?${digits ? `phone=${digits}&` : ''}text=${encodeURIComponent(text)}`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
