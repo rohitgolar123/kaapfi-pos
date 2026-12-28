@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.9.5",
-  "releaseName": "Edited bills show what changed in Bills and Summary",
+  "version": "6.10.0",
+  "releaseName": "Stock Message: send stock and needs on WhatsApp in one tap",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",
