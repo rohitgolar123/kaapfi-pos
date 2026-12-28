@@ -10,6 +10,7 @@ import SetupScreen from './SetupScreen';
 import buildInfo from './buildInfo.json';
 import OwnerReports from './OwnerReports';
 import StockMessage from './StockMessage';
+import StockReminder from './StockReminder';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
@@ -2907,6 +2908,8 @@ function CafePOS() {
           }
         </div>
       </nav>}
+
+      {!isPublicMenuMode && <StockReminder hidden={activeTab === 'stockmessage'} onOpen={() => setActiveTab('stockmessage')} />}
 
       <div style={{ maxWidth: isPublicMenuMode ? '100%' : '1400px', margin: '0 auto', padding: isPublicMenuMode ? '0' : isMobile ? '12px' : '24px', boxSizing: 'border-box' }}>
 

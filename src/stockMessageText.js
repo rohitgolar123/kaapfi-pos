@@ -1,17 +1,47 @@
-// Text and link for the one-click WhatsApp stock message.
-const filled = (v) => v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0;
+// Text and link for the two WhatsApp stock messages.
+import { workDay, isCounted, hasNumber, needNow, needTomorrow } from './stockRounds';
 
-// Returns '' when no quantity is filled in. A need of 0 is not listed; an in-stock of 0 is (it means finished).
-export function buildStockMessage(items, cafeName, now = new Date()) {
-  const need = items.filter(i => filled(i.need) && Number(i.need) > 0);
-  const have = items.filter(i => filled(i.have));
-  if (!need.length && !have.length) return '';
-  const date = now.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
-  const lines = (list, key) => list.map(i => `• ${i.name}: *${Number(i[key])} ${i.unit}*`).join('\n');
+export const GROUPS = {
+  kitchen: { label: 'Base kitchen', heading: 'BASE KITCHEN TO SEND' },
+  outlet: { label: 'Made at outlet', heading: 'MAKE AT OUTLET' },
+  supplier: { label: 'Supplier', heading: 'ORDER FROM SUPPLIER' },
+  grocery: { label: 'Grocery', heading: 'GROCERY TO BUY' },
+};
+
+const DAY = 86400000;
+const showDay = (day, plus = 0) => new Date(Date.parse(`${day}T00:00:00Z`) + plus * DAY).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+export const showTime = (ts) => new Date(ts).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const line = (i, value) => `• ${i.name}: *${Number(value)} ${i.unit}*`;
+const section = (heading, lines) => (lines.length ? `*${heading}*\n${lines.join('\n')}` : '');
+
+// Items for a check: 5 PM covers only the running items.
+export const itemsFor = (data, round) => (round === 'rush' ? data.items.filter(i => i.rush) : data.items);
+
+// Returns '' when there is nothing to say yet. An old count is always marked, so nobody reads it as today's.
+export function buildStockMessage(data, round, cafeName, now = Date.now()) {
+  const items = itemsFor(data, round);
+  const day = workDay(now);
+  const need = (i) => (round === 'rush' ? needNow(i, now) : needTomorrow(i, now));
+  const needed = items.filter(i => hasNumber(need(i)) && Number(need(i)) > 0);
+  const known = items.filter(i => hasNumber(i.left));
+  if (!needed.length && !known.length) return '';
+  const left = known.map(i => line(i, i.left) + (isCounted(i, round, now) ? '' : ` _(old count, ${showTime(i.at)})_`));
+  const missing = items.filter(i => !hasNumber(i.left)).map(i => i.name);
+  const notCounted = missing.length ? `Not counted: ${missing.join(', ')}` : '';
+
+  if (round === 'rush') {
+    const allCounted = items.every(i => isCounted(i, round, now));
+    return [
+      `*${cafeName} — 5 PM Check*\n${showDay(day)}`,
+      section('NEED BEFORE EVENING RUSH', needed.map(i => line(i, need(i)))) || (allCounted ? '✅ No shortage' : ''),
+      section('LEFT NOW', left), notCounted,
+    ].filter(Boolean).join('\n\n');
+  }
   return [
-    `*${cafeName} — Stock*\n${date}`,
-    need.length ? `*NEED FOR TOMORROW*\n${lines(need, 'need')}` : '',
-    have.length ? `*IN STOCK*\n${lines(have, 'have')}` : '',
+    `*${cafeName} — Grocery Summary*\nFor ${showDay(day, 1)}`,
+    ...Object.entries(GROUPS).map(([id, g]) => section(g.heading, needed.filter(i => i.group === id).map(i => line(i, need(i))))),
+    section('LEFT IN KITCHEN', left), notCounted,
+    data.brew === day ? '✅ Cold brew started' : '⚠️ Cold brew not started yet',
   ].filter(Boolean).join('\n\n');
 }
 
