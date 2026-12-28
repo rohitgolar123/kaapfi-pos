@@ -11,7 +11,7 @@ const DAILY_ITEMS = {
   kitchen: [['Base Gravy', 'L'], ['Chatpata Gravy', 'L'], ['Makhni Gravy', 'L'], ['Filter Coffee Powder', 'kg'], ['Rabdi', 'kg']],
   outlet: [['Cold Brew Concentrate', 'L'], ['Carolina Sauce', 'kg'], ['Burnt Garlic Paste', 'kg']],
   supplier: [['Milk', 'L'], ['Chicken', 'kg'], ['Paneer', 'kg'], ['Malabar Paratha', 'pcs'], ['Fries', 'kg'], ['Peri Peri Masala', 'packets'], ['Tonic Water', 'cans'], ['Ginger Ale', 'cans']],
-  grocery: [['Coriander', 'g'], ['Onion', 'kg'], ['Garlic', 'g'], ['Oil', 'L'], ['Ice', 'kg'], ['Idli Batter', 'kg'], ['Cheese', 'kg'], ['Butter', 'kg'], ['Wheat Pav', 'pcs'], ['Sandwich Bread', 'packets']],
+  grocery: [['Coriander', 'kg'], ['Onion', 'kg'], ['Garlic', 'kg'], ['Oil', 'L'], ['Ice', 'kg'], ['Idli Batter', 'kg'], ['Cheese', 'kg'], ['Butter', 'kg'], ['Wheat Pav', 'pcs'], ['Sandwich Bread', 'packets']],
 };
 const newItem = (id, name, unit, group, rush = false) => ({ id, name, unit, group, rush, left: '', at: 0, level: '', need: '', needDay: '', now: '', nowDay: '' });
 const freshData = () => ({
