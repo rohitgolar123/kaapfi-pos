@@ -11,6 +11,7 @@ import buildInfo from './buildInfo.json';
 import OwnerReports from './OwnerReports';
 import StockMessage from './StockMessage';
 import StockReminder from './StockReminder';
+import { useTodaySpecial, TodaySpecialBand } from './TodaySpecial';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
@@ -793,6 +794,7 @@ function CafePOS() {
   // 'checking' | 'needed' | 'done' — the customer QR menu needs no setup
   const [setupState, setSetupState] = useState(IS_PUBLIC_MENU ? 'done' : 'checking');
   const setupReady = setupState === 'done';
+  const todaySpecial = useTodaySpecial(setupReady && !IS_PUBLIC_MENU);
   const [ownerMode, setOwnerMode] = useState(() => !IS_PUBLIC_MENU && localStorage.getItem('kaapfi_deviceRole') === 'owner');
   const [reportSync, setReportSync] = useState({ busy: false, last: null, uploads: {} });
   const [folderBackup, setFolderBackup] = useState({ state: 'checking', last: null });
@@ -1745,7 +1747,7 @@ function CafePOS() {
     // Merge: combine existing items and new items, incrementing quantity for duplicates
     const merged = [...existingOrder.items];
     newItems.forEach(newItem => {
-      const idx = merged.findIndex(m => m.name === newItem.name && !(m.servedQty > 0)); // a line already being served stays as it is
+      const idx = merged.findIndex(m => m.name === newItem.name && m.price === newItem.price && !(m.servedQty > 0)); // a line already being served stays as it is
       if (idx >= 0) { merged[idx] = { ...merged[idx], quantity: (merged[idx].quantity || 1) + (newItem.quantity || 1) }; }
       else { merged.push({ ...newItem }); }
     });
@@ -2581,7 +2583,7 @@ function CafePOS() {
         {editSearch.trim().length > 0 && (() => {
           const q = editSearch.trim().toLowerCase();
           const choices = [];
-          menuItems.filter(m => !m.outOfStock).forEach(m => {
+          [...todaySpecial.items, ...menuItems].filter(m => !m.outOfStock).forEach(m => {
             const opts = m.requiresVariant ? (m.variantOptions || []) : [];
             if (opts.length) opts.forEach(v => choices.push({ ...m, id: `${m.id}-${v}`, menuId: m.id, name: `${v} ${m.name}`, variant: v }));
             else choices.push(m);
@@ -3096,6 +3098,7 @@ function CafePOS() {
                   <button onClick={() => setMenuSearch('')} style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '50%', width: '26px', height: '26px', color: '#fff', fontSize: '14px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
                 )}
               </div>
+              <TodaySpecialBand special={todaySpecial} search={menuSearch} group={groupMenuOptions} order={currentOrder} onAdd={addToOrder} askManager={requireManager} isMobile={isMobile} />
               {!menuSearch && <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', flexWrap: 'wrap' }}>
                 {categories.map(cat => (
                   <button key={cat} onClick={() => setSelectedCategory(cat)} style={{ padding: '8px 16px', borderRadius: '20px', border: selectedCategory === cat ? 'none' : '1.5px solid rgba(255,255,255,0.2)', background: selectedCategory === cat ? '#FC8019' : '#122B45', color: selectedCategory === cat ? '#fff' : '#c8e0f4', fontWeight: '800', fontSize: '13px', cursor: 'pointer' }}>{cat}</button>

@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.10.0",
-  "releaseName": "Stock checks at 5 PM and closing, grocery summary on WhatsApp",
+  "version": "6.11.0",
+  "releaseName": "Today's Special on the New Order screen",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",
