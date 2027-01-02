@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.15.0",
-  "releaseName": "Cold brew +Rs 25, extra cheese Rs 20",
+  "version": "6.15.1",
+  "releaseName": "Classic Cold Brew Rs 100, no parcel charge on cheese",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",

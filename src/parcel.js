@@ -1,10 +1,11 @@
-// Takeaway parcel charge: ₹10 for every item packed. It is worked out from the order, so staff cannot skip or change it.
+// Takeaway parcel charge: ₹10 for every item packed, except extra cheese (it goes inside the food). It is worked out from the order, so staff cannot skip or change it.
 export const PARCEL_CHARGE = 10;
 const TAKEAWAY = 'T/A';
 
 export const isParcelLine = (i) => i.parcel === true || /^parcel\b/i.test(String(i.name || '').trim());
 export const foodLines = (items) => (items || []).filter(i => !isParcelLine(i));
-const needsPacking = (i) => !/reservation/i.test(`${i.name || ''} ${i.category || ''}`);
+const CHEESE_ADD_ON = /^(add-?on|extra)\s+chee?s+e/i; // "Add-on Cheese Slice", "Extra Chesse"
+const needsPacking = (i) => !/reservation/i.test(`${i.name || ''} ${i.category || ''}`) && !CHEESE_ADD_ON.test(String(i.name || '').trim());
 
 // The lines that go on the bill. For takeaway, one "Parcel Charge" line replaces any parcel item added by hand.
 export function withParcel(items, tableNumber) {

@@ -12,7 +12,7 @@ import OwnerReports from './OwnerReports';
 import StockMessage from './StockMessage';
 import StockReminder from './StockReminder';
 import { useTodaySpecial, TodaySpecialBand } from './TodaySpecial';
-import { applyMenuChanges, applyMenuChanges2, applyMenuChanges3, withoutPalakSpecials } from './menuChanges';
+import { applyMenuChanges, applyMenuChanges2, applyMenuChanges3, applyMenuChanges4, withoutPalakSpecials } from './menuChanges';
 import { withParcel, isParcelLine, foodLines, PARCEL_CHARGE } from './parcel';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
@@ -308,9 +308,21 @@ async function applyMenuChanges3Once() {
   }
   await setDoc(flagRef, { at: new Date().toISOString(), before: items.length });
 }
+async function applyMenuChanges4Once() {
+  const flagRef = doc(db, 'meta', 'menuChange20270102d');
+  if ((await getDoc(flagRef)).exists()) return;
+  const snap = await getDoc(doc(db, 'appData', 'menu'));
+  const items = snap.exists() ? (snap.data().items || []) : [];
+  if (items.length > 0) {
+    const menu = applyMenuChanges4(items);
+    await setDoc(doc(db, 'appData', 'menu'), { items: menu, updatedAt: new Date().toISOString() });
+    await backupMenuSnapshot(menu, 'after_menu_change');
+  }
+  await setDoc(flagRef, { at: new Date().toISOString() });
+}
 // In order: each round builds on the one before.
 async function runMenuChanges() {
-  try { await applyMenuChangesOnce(); await applyMenuChanges2Once(); await applyMenuChanges3Once(); } catch (e) { console.error('Menu change failed:', e); }
+  try { await applyMenuChangesOnce(); await applyMenuChanges2Once(); await applyMenuChanges3Once(); await applyMenuChanges4Once(); } catch (e) { console.error('Menu change failed:', e); }
 }
 
 async function saveSOPsToCloud(sops) {
