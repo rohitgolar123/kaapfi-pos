@@ -1,7 +1,7 @@
 {
   "name": "kaapfi-pos",
-  "version": "6.15.1",
-  "releaseName": "Classic Cold Brew Rs 100, no parcel charge on cheese",
+  "version": "6.15.2",
+  "releaseName": "NEW PRICES: press Update only after the new printed menu has reached the outlet. Until then press Later",
   "private": true,
   "dependencies": {
     "firebase": "^10.14.1",
