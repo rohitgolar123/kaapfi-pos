@@ -23,3 +23,35 @@ export function applyMenuChanges(items) {
       return isParatha ? { ...i, price: PARATHA_PRICE } : i;
     });
 }
+
+// Second round, 2 Jan 2027: new prices, Achari and Smokey BBQ parathas removed, palak / dal / choley parathas added.
+const REMOVED_2 = new Set(['Paneer Achari Paratha', 'Chicken Achari Paratha', 'Smokey BBQ Paneer Paratha', 'Smokey BBQ Chicken Paratha'].map(key));
+const NEW_PRICES = Object.fromEntries(Object.entries({
+  'Plain Omlette': 99, 'Masala Omelette': 129, 'Egg Bhurji (With Pav/Paratha)': 159, 'Butter Garlic Creamy Eggs(With Pav)': 199,
+  'Idli with Veg Curry': 110, 'Idli with Chicken Curry': 159,
+  'Chicken Keema Irani Pav': 199, 'Paneer Keema Irani Pav': 199,
+}).map(([n, p]) => [key(n), p]));
+const ADDED = [
+  { id: 1001, name: 'Palak Paneer with Malabar Paratha', veg: true },
+  { id: 1002, name: 'Palak Chicken with Malabar Paratha', veg: false },
+  { id: 1003, name: 'Lasooni Palak Paneer with Malabar Paratha', veg: true },
+  { id: 1004, name: 'Lasooni Palak Chicken with Malabar Paratha', veg: false },
+  { id: 1005, name: 'Dal Makhani with Paratha', veg: true },
+  { id: 1006, name: 'Masala Choley with Paratha', veg: true },
+].map(i => ({ ...i, price: PARATHA_PRICE, category: 'Malabar Paratha', emoji: '🫓' }));
+
+export function applyMenuChanges2(items) {
+  const priced = items.filter(i => !REMOVED_2.has(key(i.name))).map(i => {
+    const added = ADDED.find(a => key(a.name) === key(i.name));
+    if (added) return { ...i, price: added.price };
+    const price = NEW_PRICES[key(i.name)]
+      || (key(i.category) === 'fries' || (key(i.category) === 'gourmet sandwich' && /sandwich/i.test(i.name || '')) ? 199 : null);
+    return price ? { ...i, price } : i;
+  });
+  const names = new Set(priced.map(i => key(i.name)));
+  return [...priced, ...ADDED.filter(a => !names.has(key(a.name)))];
+}
+
+// Palak dishes are on the main menu now, so they leave the Today's Special list (they would show twice).
+const WERE_SPECIALS = new Set(['Palak Paneer with Malabar Paratha', 'Palak Chicken with Malabar Paratha', 'Lasooni Palak Paneer', 'Lasooni Palak Chicken'].map(key));
+export const withoutPalakSpecials = (list) => list.filter(s => !WERE_SPECIALS.has(key(s.name)));

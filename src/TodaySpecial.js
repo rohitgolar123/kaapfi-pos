@@ -12,10 +12,6 @@ const STARTING_LIST = [
   { name: 'Malai Chicken Tikka', price: 220, type: 'nonveg' },
   { name: 'Kashmiri Chicken Tikka', price: 220, type: 'nonveg' },
   { name: 'Garlic Chicken Tikka', price: 220, type: 'nonveg' },
-  { name: 'Palak Paneer with Malabar Paratha', price: 189, type: 'veg' },
-  { name: 'Palak Chicken with Malabar Paratha', price: 189, type: 'nonveg' },
-  { name: 'Lasooni Palak Paneer', price: 189, type: 'veg' },
-  { name: 'Lasooni Palak Chicken', price: 189, type: 'nonveg' },
 ];
 
 // Price is part of the id, so a dish re-priced during the day never joins a line sold at the old price.
