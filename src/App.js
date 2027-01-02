@@ -12,6 +12,7 @@ import OwnerReports from './OwnerReports';
 import StockMessage from './StockMessage';
 import StockReminder from './StockReminder';
 import { useTodaySpecial, TodaySpecialBand } from './TodaySpecial';
+import { applyMenuChanges } from './menuChanges';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
@@ -92,7 +93,7 @@ const defaultSettings = {
 
 // The café's real menu, recovered from the 7 Oct 2026 snapshot. This is also the fallback whenever the stored menu
 // cannot be read, so the fallback must always be the real menu and never a placeholder.
-const defaultMenu = [
+const defaultMenu = applyMenuChanges([
   { id: 1, name: "Milk Filter Coffee", price: 49, category: "Kaapfi Hot", emoji: "☕" },
   { id: 2, name: "Black Filter Coffee", price: 30, category: "Kaapfi Hot", emoji: "☕" },
   { id: 3, name: "Classic Kaapfi", price: 119, category: "Kaapfi Hot", emoji: "☕" },
@@ -179,7 +180,7 @@ const defaultMenu = [
   { id: 84, name: "Cheese Omlette With Fries", price: 149, category: "Eggs", emoji: "🍽️" },
   { id: 85, name: "Kaapfi Vanilla", price: 129, category: "Kaapfi Hot", emoji: "☕" },
   { id: 86, name: "Add-on Cheese Slice", price: 50, category: "Gourmet Sandwich", emoji: "🧀" },
-];
+]);
 
 const defaultInventory = [
   { id: 1, name: 'Filter Coffee Powder', quantity: 2000, unit: 'g', threshold: 200 },
@@ -258,6 +259,23 @@ async function repairPlaceholderMenu() {
   }
   await setDoc(flagRef, { at: new Date().toISOString(), replaced: isPlaceholder });
   return isPlaceholder;
+}
+
+// One-time: applies the owner's 2 Jan 2027 menu changes to the menu saved on this device. The old menu is kept in backups.
+// Runs on what staff saw until now: the saved menu plus any built-in item that the app used to add back.
+async function applyMenuChangesOnce() {
+  const flagRef = doc(db, 'meta', 'menuChange20270102');
+  if ((await getDoc(flagRef)).exists()) return;
+  const snap = await getDoc(doc(db, 'appData', 'menu'));
+  const items = snap.exists() ? (snap.data().items || []) : [];
+  if (items.length > 0) {
+    await setDoc(doc(db, 'backups', `menu_before_20270102`), { items, count: items.length, savedAt: new Date().toISOString(), source: 'before_menu_change' });
+    const ids = new Set(items.map(i => String(i.id)));
+    const menu = applyMenuChanges([...items, ...defaultMenu.filter(i => !ids.has(String(i.id)))]);
+    await setDoc(doc(db, 'appData', 'menu'), { items: menu, updatedAt: new Date().toISOString() });
+    await backupMenuSnapshot(menu, 'after_menu_change');
+  }
+  await setDoc(flagRef, { at: new Date().toISOString(), before: items.length });
 }
 
 async function saveSOPsToCloud(sops) {
@@ -1038,9 +1056,7 @@ function CafePOS() {
       if (snap.exists()) {
         const cloudItems = snap.data().items || [];
         if (cloudItems.length > 0) {
-          const cloudIds = new Set(cloudItems.map(i => String(i.id)));
-          const missing = defaultMenu.filter(i => !cloudIds.has(String(i.id)));
-          setMenuItems(missing.length > 0 ? [...cloudItems, ...missing] : cloudItems);
+          setMenuItems(cloudItems); // the saved menu is the menu: a deleted item must stay deleted
         } else setMenuItems(defaultMenu);
       } else setMenuItems(defaultMenu);
     }, () => {});
@@ -1134,7 +1150,7 @@ function CafePOS() {
     if (IS_PUBLIC_MENU) return;
     requestPersistence();
     getSetup().then(async (s) => {
-      if (s && s.done) await repairPlaceholderMenu().catch(() => {});
+      if (s && s.done) { await repairPlaceholderMenu().catch(() => {}); await applyMenuChangesOnce().catch((e) => console.error('Menu change failed:', e)); }
       setSetupState(s && s.done ? 'done' : 'needed');
     }).catch(() => setSetupState('needed'));
   }, []);
@@ -1276,8 +1292,8 @@ function CafePOS() {
       const now = new Date().toISOString();
       const issues = [];
 
-      // CHECK 1: Menu integrity — should have at least 80% of defaultMenu items
-      const minExpected = Math.floor(defaultMenu.length * 0.8);
+      // CHECK 1: Menu integrity — fewer than half the built-in items means lost data, not a trimmed menu
+      const minExpected = Math.floor(defaultMenu.length * 0.5);
       if (menuItems.length < minExpected) {
         issues.push({ type: 'MENU_INTEGRITY', severity: 'critical', message: `Only ${menuItems.length} menu items (expected ${defaultMenu.length}+). Possible data loss.` });
         if (!isRecoveringRef.current) {
@@ -2485,7 +2501,7 @@ function CafePOS() {
   }
   if (setupState === 'checking') return <div style={{ minHeight: '100vh', background: '#FC8019' }} />;
   if (setupState === 'needed') {
-    return <SetupScreen autoStart={!!localStorage.getItem('kaapfi_loggedIn')} onDone={async () => { await repairPlaceholderMenu().catch(() => {}); setSetupState('done'); }}
+    return <SetupScreen autoStart={!!localStorage.getItem('kaapfi_loggedIn')} onDone={async () => { await repairPlaceholderMenu().catch(() => {}); await applyMenuChangesOnce().catch((e) => console.error('Menu change failed:', e)); setSetupState('done'); }}
       onOwner={() => { localStorage.setItem('kaapfi_deviceRole', 'owner'); setOwnerMode(true); }} />;
   }
 
@@ -5650,7 +5666,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '10px', marginBottom: '16px' }}>
                   {[
                     { icon: '📸', label: 'Auto Backup', desc: 'Hourly menu snapshots on device', active: true },
-                    { icon: '🔍', label: 'Menu Integrity', desc: `Watching ${defaultMenu.length} core items`, active: menuItems.length >= defaultMenu.length * 0.8 },
+                    { icon: '🔍', label: 'Menu Integrity', desc: `Watching ${defaultMenu.length} core items`, active: menuItems.length >= defaultMenu.length * 0.5 },
                     { icon: '⚡', label: 'Auto-Restore', desc: 'Restores from last 7 days backup', active: true },
                     { icon: '📝', label: 'Incident Log', desc: `${recentIncidents.length} events logged`, active: true },
                     { icon: '🔄', label: 'Merge Protection', desc: 'Never overwrites defaults', active: true },
