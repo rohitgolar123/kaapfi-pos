@@ -13,10 +13,11 @@ import StockMessage from './StockMessage';
 import StockReminder from './StockReminder';
 import { useTodaySpecial, TodaySpecialBand } from './TodaySpecial';
 import { applyMenuChanges, applyMenuChanges2, withoutPalakSpecials } from './menuChanges';
+import { withParcel, isParcelLine, foodLines, PARCEL_CHARGE } from './parcel';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
-const NO_VEG_MARK = /beverage|kaapfi hot|iced filter|cold brew|non coffee|water|reservation/i; // drinks and non-food
+const NO_VEG_MARK = /beverage|kaapfi hot|iced filter|cold brew|non coffee|water|reservation|parcel/i; // drinks and non-food
 const isNonVeg = (i) => i.veg === false || (i.veg !== true && (i.category === 'Eggs' || NON_VEG_WORDS.test(`${i.name || ''} ${i.variant || ''}`)));
 // What an edit changed, e.g. "−Milk Filter Coffee ×1, +Paneer Sandwich ×1"
 const qtyByName = (items) => { const m = {}; (items || []).forEach(i => { m[i.name] = (m[i.name] || 0) + (i.quantity || 1); }); return m; };
@@ -1725,19 +1726,23 @@ function CafePOS() {
   const removeFromOrder = (id) => setCurrentOrder(currentOrder.filter(o => o.id !== id));
   const updateQuantity = (id, qty) => { if (qty <= 0) removeFromOrder(id); else setCurrentOrder(currentOrder.map(o => o.id === id ? { ...o, quantity: qty } : o)); };
 
-  const subtotal = currentOrder.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  const billItems = withParcel(currentOrder, selectedTable); // what is billed: for takeaway this includes the parcel charge
+  const parcelLine = billItems.find(i => i.parcel);
+  const parcelTotal = parcelLine ? parcelLine.price * parcelLine.quantity : 0;
+  const subtotal = billItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  const foodSubtotal = subtotal - parcelTotal; // discounts are on the food, never on the parcel charge
   // An unpaid open bill on the selected table: new items join it, and Complete & Paid settles all of it
   const pendingTableBill = selectedTable && selectedTable !== 'T/A' && selectedTable !== 'WAIT'
     ? orders.find(o => String(o.tableNumber) === String(selectedTable) && (o.status || '') !== 'delivered' && o.paymentStatus !== 'paid' && o.firebaseDocId)
     : null;
   const pendingTableBillTotal = pendingTableBill ? (pendingTableBill.items || []).reduce((s, i) => s + (i.price || 0) * (i.quantity || 1), 0) : 0;
-  const manualDiscount = manualDiscountType === 'flat' ? parseFloat(manualDiscountValue) || 0 : (subtotal * (parseFloat(manualDiscountValue) || 0) / 100);
-  const promoDiscount = appliedPromo ? (appliedPromo.discountType === 'flat' ? appliedPromo.discountValue : (subtotal * appliedPromo.discountValue / 100)) : 0;
+  const manualDiscount = manualDiscountType === 'flat' ? parseFloat(manualDiscountValue) || 0 : (foodSubtotal * (parseFloat(manualDiscountValue) || 0) / 100);
+  const promoDiscount = appliedPromo ? (appliedPromo.discountType === 'flat' ? appliedPromo.discountValue : (foodSubtotal * appliedPromo.discountValue / 100)) : 0;
   const loyaltyRedemption = (parseInt(redeemPoints) || 0) * settings.loyaltyPointValue;
   const specialCheck = customerData ? checkSpecialLoyalty(customerData, settings) : { eligible: false };
-  const specialDiscount = specialCheck.eligible ? (subtotal * specialCheck.discountValue / 100) : 0;
+  const specialDiscount = specialCheck.eligible ? (foodSubtotal * specialCheck.discountValue / 100) : 0;
   const totalDiscount = manualDiscount + promoDiscount + loyaltyRedemption + specialDiscount;
-  const afterDiscount = Math.max(0, subtotal - totalDiscount);
+  const afterDiscount = Math.max(parcelTotal, subtotal - totalDiscount);
   const tax = afterDiscount * (settings.taxRate / 100);
   const total = afterDiscount + tax;
 
@@ -1754,7 +1759,7 @@ function CafePOS() {
   const buildOrderObject = (paidStatus) => {
     const now = new Date();
     return {
-      id: Date.now(), items: currentOrder, subtotal, manualDiscount, promoDiscount, loyaltyRedemption, specialDiscount, totalDiscount,
+      id: Date.now(), items: billItems, subtotal, manualDiscount, promoDiscount, loyaltyRedemption, specialDiscount, totalDiscount,
       afterDiscount, tax, total, paymentMethod,
       customerName: customerName || 'Walk-in', customerPhone: customerPhone || '',
       timestamp: now.toISOString(),
@@ -1810,7 +1815,7 @@ function CafePOS() {
   };
 
   const completeOrder = async () => {
-    if (currentOrder.length === 0) { alert('Add items to the order first'); return; }
+    if (billItems.length === 0) { alert('Add items to the order first'); return; }
     if (isSubmittingOrder) return;
     setIsSubmittingOrder(true);
     setSyncStatus('syncing');
@@ -1878,7 +1883,7 @@ function CafePOS() {
   };
 
   const placeOrderPending = async () => {
-    if (currentOrder.length === 0) { alert('Add items to the order first'); return; }
+    if (billItems.length === 0) { alert('Add items to the order first'); return; }
     if (isSubmittingOrder) return;
     setIsSubmittingOrder(true);
     setSyncStatus('syncing');
@@ -2016,7 +2021,7 @@ function CafePOS() {
 
   // historicalOrder = null → print current live order; pass an order object → reprint from history
   const printBill = (historicalOrder = null) => {
-    const bItems      = historicalOrder ? (historicalOrder.items || []) : currentOrder;
+    const bItems      = historicalOrder ? (historicalOrder.items || []) : billItems;
     const bSubtotal   = historicalOrder ? (historicalOrder.subtotal || bItems.reduce((s,i)=>s+(i.price||0)*(i.quantity||1),0)) : subtotal;
     const bTotal      = historicalOrder ? (historicalOrder.total || bSubtotal) : total;
     const bTax        = historicalOrder ? (historicalOrder.tax || 0) : tax;
@@ -2028,7 +2033,7 @@ function CafePOS() {
 
     if (bItems.length === 0) { alert('No items'); return; }
     const billNo = `K90-${now.getFullYear().toString().slice(2)}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(todayOrders.length + 1).padStart(3,'0')}`;
-    const totalItems = bItems.reduce((sum, i) => sum + (i.quantity||1), 0);
+    const totalItems = foodLines(bItems).reduce((sum, i) => sum + (i.quantity||1), 0);
 
     // Direct BT/USB path — plain text, no dialog, instant print
     if (btConnected || printerConnected) {
@@ -2104,7 +2109,7 @@ function CafePOS() {
   };
 
   const printKOT = (order) => {
-    const items = order.items || [];
+    const items = foodLines(order.items); // the kitchen does not need the parcel charge
     const kotNum = order.kotNumber || '—';
     const tableLabel = !order.tableNumber ? '' : order.tableNumber === 'T/A' ? (settings.takeawayLabel || 'TAKEAWAY').toUpperCase() : (settings.tableNames?.[order.tableNumber] || `TABLE ${order.tableNumber}`);
     const now = new Date(order.timestamp || Date.now());
@@ -2170,7 +2175,7 @@ function CafePOS() {
 
   const sendWhatsApp = () => {
     if (currentOrder.length === 0) { alert('No items'); return; }
-    const text = `*${settings.cafeName}*\n\n*Order:*\n${currentOrder.map(i => `• ${i.name} x${i.quantity} - ₹${i.price * i.quantity}`).join('\n')}\n\n*Total:* ₹${total.toFixed(0)}`;
+    const text = `*${settings.cafeName}*\n\n*Order:*\n${billItems.map(i => `• ${i.name} x${i.quantity} - ₹${i.price * i.quantity}`).join('\n')}\n\n*Total:* ₹${total.toFixed(0)}`;
     window.open(`https://wa.me/${customerPhone ? '91' + customerPhone : ''}?text=${encodeURIComponent(text)}`, '_blank');
   };
 
@@ -2608,6 +2613,13 @@ function CafePOS() {
     );
   };
 
+  // Editing a bill that carries the automatic parcel charge: the charge is left out of the list and worked out again
+  // from what remains. Takeaway bills made before the charge existed are edited without it.
+  const hasAutoParcel = (o) => !!o && (o.items || []).some(i => i.parcel);
+  const editableItems = (o) => (hasAutoParcel(o) ? foodLines(o.items) : [...(o.items || [])]);
+  const editingOrder = editingOrderId ? orders.find(o => o.id === editingOrderId) : null;
+  const editedBillItems = hasAutoParcel(editingOrder) ? withParcel(editingOrderItems, editingOrder.tableNumber) : editingOrderItems;
+  const editedParcel = editedBillItems.find(i => i.parcel);
   const ModifyCartModal = () => editingOrderId && (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
       <div style={{ background: '#fff', padding: '24px', borderRadius: '14px', minWidth: '340px', maxWidth: '480px', width: '90%' }}>
@@ -2659,7 +2671,8 @@ function CafePOS() {
         </div>
         {editingOrderItems.length > 0 && (
           <div style={{ background: '#fff3e0', borderRadius: '8px', padding: '8px 12px', marginBottom: '12px', fontSize: '13px', fontWeight: '700', color: '#E64A19' }}>
-            New Total: ₹{editingOrderItems.reduce((s,i)=>s+(i.price*i.quantity),0)}
+            {editedParcel && <div style={{ fontWeight: '600' }}>📦 Parcel Charge (₹{PARCEL_CHARGE} × {editedParcel.quantity}): ₹{editedParcel.price * editedParcel.quantity}</div>}
+            New Total: ₹{editedBillItems.reduce((s,i)=>s+(i.price*i.quantity),0)}
           </div>
         )}
         <div style={{ display: 'flex', gap: '8px' }}>
@@ -2670,20 +2683,20 @@ function CafePOS() {
             if (editingOrderItems.length === 0) { if (!window.confirm('Remove all items — this will delete the order. Continue?')) return; }
             // Anyone can add or remove; every change is kept in editHistory with who made it
             const qtyOf = (list) => { const m = {}; list.forEach(i => { m[i.id] = (m[i.id] || 0) + (i.quantity || 1); }); return m; };
-            const before = qtyOf(order.items || []), after = qtyOf(editingOrderItems);
+            const before = qtyOf(editableItems(order)), after = qtyOf(editingOrderItems);
             const reduced = Object.keys(before).some(id => (after[id] || 0) < before[id]);
             // what was added, once per item, for the kitchen ticket
             const newItems = Object.keys(after).filter(id => after[id] > (before[id] || 0))
               .map(id => ({ ...editingOrderItems.find(i => i.id === id), quantity: after[id] - (before[id] || 0), servedQty: 0 }));
-            const newTotal = editingOrderItems.reduce((s,i)=>s+(i.price*i.quantity),0);
+            const newTotal = editedBillItems.reduce((s,i)=>s+(i.price*i.quantity),0);
             try {
               if (editingOrderItems.length === 0) {
                 await deleteOrderFromFirebase(order.firebaseDocId);
               } else {
                 // Keep what the bill looked like before the edit
-                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, afterItems: editingOrderItems, afterTotal: newTotal, by: staffMode ? 'staff' : 'manager', removed: reduced }];
+                const editHistory = [...(order.editHistory || []), { at: new Date().toISOString(), items: order.items || [], total: order.total || 0, afterItems: editedBillItems, afterTotal: newTotal, by: staffMode ? 'staff' : 'manager', removed: reduced }];
                 await apiWrite('update', 'orders/' + order.firebaseDocId, {
-                  items: editingOrderItems, subtotal: newTotal, total: newTotal, editHistory,
+                  items: editedBillItems, subtotal: newTotal, total: newTotal, editHistory,
                   // new items go back to the kitchen
                   ...(newItems.length > 0 && (order.status || 'new') !== 'delivered' ? { status: 'in_progress', kitchenDone: false } : {}),
                 });
@@ -3097,7 +3110,7 @@ function CafePOS() {
                               {(bill.editHistory || []).length > 0 && <span style={{ color: '#FFD54F', marginLeft: '6px' }}>· ✏️ updated</span>}
                             </div>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                              {!paid && <button onClick={() => { setEditingOrderId(bill.id); setEditingOrderItems([...(bill.items||[])]); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
+                              {!paid && <button onClick={() => { setEditingOrderId(bill.id); setEditingOrderItems(editableItems(bill)); }} style={{ padding: '4px 12px', background: 'rgba(33,150,243,0.2)', color: '#90CAF9', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '6px', fontSize: '12px', fontWeight: '800', cursor: 'pointer' }}>✏️ Edit Items</button>}
                               <div style={{ fontSize: '13px', fontWeight: '900', color: '#fff', background: paid ? '#1B5E20' : '#B71C1C', padding: '3px 12px', borderRadius: '20px' }}>
                                 {paid ? '✅ PAID' : '🔴 PENDING'} · ₹{billTotal}
                               </div>
@@ -3216,7 +3229,7 @@ function CafePOS() {
                     <p style={{ fontSize: '13px' }}>No items yet</p>
                   </div>
                 ) : (
-                  currentOrder.map(item => (
+                  (parcelLine ? foodLines(currentOrder) : currentOrder).map(item => (
                     <div key={item.id} style={{ padding: '10px', background: '#0F2236', borderRadius: '8px', marginBottom: '6px', border: '1px solid rgba(255,255,255,0.08)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                         <span style={{ fontSize: '13px', fontWeight: '800', color: '#fff' }}>{item.emoji} {item.name}</span>
@@ -3234,6 +3247,11 @@ function CafePOS() {
                   ))
                 )}
               </div>
+              {parcelLine && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', padding: '10px', background: 'rgba(33,150,243,0.14)', border: '1px solid rgba(33,150,243,0.5)', borderRadius: '8px', marginBottom: '12px', fontSize: '13px', fontWeight: '800', color: '#fff' }}>
+                  <span>📦 Parcel Charge (₹{PARCEL_CHARGE} × {parcelLine.quantity})</span><span style={{ color: '#FC8019' }}>₹{parcelTotal}</span>
+                </div>
+              )}
 
               {currentOrder.length > 0 && (
                 <>
@@ -3755,6 +3773,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                             const qty = item.quantity || 1;
                             const servedQty = item.servedQty || 0;
                             const done = servedQty >= qty;
+                            if (isParcelLine(item)) return null;
                             return (
                             <div key={idx} onClick={() => toggleItemServed(order, idx)} title={done ? 'Served — tap to undo' : 'Tap when served'}
                               style={{ background: done ? 'rgba(46,125,50,0.35)' : '#0F2236', borderRadius: '10px', padding: '8px 14px', display: 'flex', alignItems: 'center', gap: '8px', border: `1.5px solid ${done ? '#4CAF50' : 'rgba(255,255,255,0.1)'}`, cursor: 'pointer', opacity: done ? 0.75 : 1 }}>
@@ -3936,7 +3955,7 @@ ${topCats.length > 0 ? `📦 *TOP CATEGORIES*\n${topCats.map(([c,v])=>`  ${c}: �
                               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                                 <button onClick={() => setViewBillOrder(order)} style={{ padding: '7px 12px', background: 'rgba(252,128,25,0.15)', color: '#FC8019', border: '1.5px solid #FC8019', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '900' }}>👁 View</button>
                                 <button onClick={() => printBill(order)} style={{ padding: '7px 10px', background: 'rgba(105,240,174,0.12)', color: '#69F0AE', border: '1.5px solid #69F0AE', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>🖨️ Bill</button>
-                                <button onClick={() => { setEditingOrderId(order.id); setEditingOrderItems([...(order.items||[])]); }} style={{ padding: '7px 10px', background: 'rgba(33,150,243,0.12)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit</button>
+                                <button onClick={() => { setEditingOrderId(order.id); setEditingOrderItems(editableItems(order)); }} style={{ padding: '7px 10px', background: 'rgba(33,150,243,0.12)', color: '#90CAF9', border: '1.5px solid #90CAF9', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '800' }}>✏️ Edit</button>
                                 {!isPaid && (() => {
                                   const chosenMethod = billsPayMethod[order.id] || order.paymentMethod || 'cash';
                                   return (
