@@ -55,3 +55,20 @@ export function applyMenuChanges2(items) {
 // Palak dishes are on the main menu now, so they leave the Today's Special list (they would show twice).
 const WERE_SPECIALS = new Set(['Palak Paneer with Malabar Paratha', 'Palak Chicken with Malabar Paratha', 'Lasooni Palak Paneer', 'Lasooni Palak Chicken'].map(key));
 export const withoutPalakSpecials = (list) => list.filter(s => !WERE_SPECIALS.has(key(s.name)));
+
+// Third round, 2 Jan 2027: every cold brew up by ₹25, sandwich cheese slice ₹20.
+// Known cold brews get their final price, so running this twice can never add ₹25 twice.
+const COLD_BREW_RISE = 25;
+const COLD_BREW_OLD = Object.fromEntries(Object.entries({
+  'Classic Cold Brew': 100, 'Cranberry Cold Brew': 120, 'Orange Cold Brew': 120, 'Ginger Ale Cold Brew': 120, 'Tonic Cold Brew': 120,
+  'Kacha Aam Cold Brew': 125, 'Roafza Cold Brew': 125, 'Strawberry Cold Brew': 130, 'Kokam Cold Brew': 130, 'Blue Ocean Cold Brew': 130,
+  'Vietnamese Cold Brew': 159, 'Last Light': 159,
+}).map(([n, p]) => [key(n), p]));
+
+export function applyMenuChanges3(items) {
+  return items.map(i => {
+    if (key(i.name) === 'add-on cheese slice') return { ...i, price: 20 };
+    if (key(i.category) !== 'cold brew') return i;
+    return { ...i, price: (COLD_BREW_OLD[key(i.name)] ?? Number(i.price)) + COLD_BREW_RISE };
+  });
+}
