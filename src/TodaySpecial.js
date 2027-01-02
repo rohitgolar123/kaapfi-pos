@@ -8,11 +8,7 @@ const FOOD = "Today's Special";
 const DRINK = "Today's Special (Beverage)"; // "beverage" keeps the veg / non-veg mark off drinks
 const ref = () => doc(db, 'appData', 'todaySpecial');
 
-const STARTING_LIST = [
-  { name: 'Malai Chicken Tikka', price: 220, type: 'nonveg' },
-  { name: 'Kashmiri Chicken Tikka', price: 220, type: 'nonveg' },
-  { name: 'Garlic Chicken Tikka', price: 220, type: 'nonveg' },
-];
+const STARTING_LIST = []; // a manager fills it from the New Order screen
 
 // Price is part of the id, so a dish re-priced during the day never joins a line sold at the old price.
 export const toOrderItem = (s) => ({

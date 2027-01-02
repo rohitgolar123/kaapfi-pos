@@ -12,12 +12,12 @@ import OwnerReports from './OwnerReports';
 import StockMessage from './StockMessage';
 import StockReminder from './StockReminder';
 import { useTodaySpecial, TodaySpecialBand } from './TodaySpecial';
-import { applyMenuChanges, applyMenuChanges2, applyMenuChanges3, applyMenuChanges4, withoutPalakSpecials } from './menuChanges';
+import { applyMenuChanges, applyMenuChanges2, applyMenuChanges3, applyMenuChanges4, applyMenuChanges5, withoutPalakSpecials, withoutTikkaSpecials, STRAIGHT_UP } from './menuChanges';
 import { withParcel, isParcelLine, foodLines, PARCEL_CHARGE } from './parcel';
 
 // Veg / Non-veg: an item can set `veg` itself; otherwise it is worked out from its name and chosen option.
 const NON_VEG_WORDS = /chicken|egg|omel|omlet|mutton|fish|prawn|meat/i;
-const NO_VEG_MARK = /beverage|kaapfi hot|iced filter|cold brew|non coffee|water|reservation|parcel/i; // drinks and non-food
+const NO_VEG_MARK = /beverage|kaapfi hot|iced filter|cold brew|non coffee|hot chocolate|water|reservation|parcel/i; // drinks and non-food
 const isNonVeg = (i) => i.veg === false || (i.veg !== true && (i.category === 'Eggs' || NON_VEG_WORDS.test(`${i.name || ''} ${i.variant || ''}`)));
 // What an edit changed, e.g. "−Milk Filter Coffee ×1, +Paneer Sandwich ×1"
 const qtyByName = (items) => { const m = {}; (items || []).forEach(i => { m[i.name] = (m[i.name] || 0) + (i.quantity || 1); }); return m; };
@@ -94,7 +94,7 @@ const defaultSettings = {
 
 // The café's real menu, recovered from the 7 Oct 2026 snapshot. This is also the fallback whenever the stored menu
 // cannot be read, so the fallback must always be the real menu and never a placeholder.
-const defaultMenu = applyMenuChanges3(applyMenuChanges2(applyMenuChanges([
+const defaultMenu = applyMenuChanges5(applyMenuChanges3(applyMenuChanges2(applyMenuChanges([
   { id: 1, name: "Milk Filter Coffee", price: 49, category: "Kaapfi Hot", emoji: "☕" },
   { id: 2, name: "Black Filter Coffee", price: 30, category: "Kaapfi Hot", emoji: "☕" },
   { id: 3, name: "Classic Kaapfi", price: 119, category: "Kaapfi Hot", emoji: "☕" },
@@ -181,7 +181,7 @@ const defaultMenu = applyMenuChanges3(applyMenuChanges2(applyMenuChanges([
   { id: 84, name: "Cheese Omlette With Fries", price: 149, category: "Eggs", emoji: "🍽️" },
   { id: 85, name: "Kaapfi Vanilla", price: 129, category: "Kaapfi Hot", emoji: "☕" },
   { id: 86, name: "Add-on Cheese Slice", price: 50, category: "Gourmet Sandwich", emoji: "🧀" },
-])));
+]))));
 
 const defaultInventory = [
   { id: 1, name: 'Filter Coffee Powder', quantity: 2000, unit: 'g', threshold: 200 },
@@ -198,7 +198,7 @@ const defaultInventory = [
 
 const defaultSOPs = {
   'Milk Filter Coffee': [{ ingredient: 'Filter Coffee Powder', quantity: 15 }, { ingredient: 'Milk', quantity: 100 }],
-  'Classic Cold Brew': [{ ingredient: 'Cold Brew Concentrate', quantity: 150 }, { ingredient: 'Ice', quantity: 50 }],
+  [STRAIGHT_UP.to]: [{ ingredient: 'Cold Brew Concentrate', quantity: 150 }, { ingredient: 'Ice', quantity: 50 }],
   'Paneer Chatpata': [{ ingredient: 'Paneer', quantity: 80 }, { ingredient: 'Gravy Base', quantity: 100 }, { ingredient: 'Paratha', quantity: 1 }, { ingredient: 'Onion', quantity: 20 }],
   'Chicken Achari': [{ ingredient: 'Chicken', quantity: 80 }, { ingredient: 'Gravy Base', quantity: 100 }, { ingredient: 'Paratha', quantity: 1 }, { ingredient: 'Onion', quantity: 20 }],
   'Thatte Idli': [{ ingredient: 'Idli Batter', quantity: 150 }],
@@ -320,9 +320,30 @@ async function applyMenuChanges4Once() {
   }
   await setDoc(flagRef, { at: new Date().toISOString() });
 }
+async function applyMenuChanges5Once() {
+  const flagRef = doc(db, 'meta', 'menuChange20270102e');
+  if ((await getDoc(flagRef)).exists()) return;
+  const snap = await getDoc(doc(db, 'appData', 'menu'));
+  const items = snap.exists() ? (snap.data().items || []) : [];
+  if (items.length > 0) {
+    await setDoc(doc(db, 'backups', 'menu_before_20270102e'), { items, count: items.length, savedAt: new Date().toISOString(), source: 'before_menu_change' });
+    const menu = applyMenuChanges5(items);
+    await setDoc(doc(db, 'appData', 'menu'), { items: menu, updatedAt: new Date().toISOString() });
+    await backupMenuSnapshot(menu, 'after_menu_change');
+  }
+  const special = await getDoc(doc(db, 'appData', 'todaySpecial'));
+  if (special.exists()) await setDoc(doc(db, 'appData', 'todaySpecial'), { ...special.data(), items: withoutTikkaSpecials(special.data().items || []) });
+  // recipes are kept by dish name, so the renamed cold brew takes its recipe along
+  const sops = await getDoc(doc(db, 'appData', 'sops'));
+  const recipes = sops.exists() && sops.data().data;
+  if (recipes && recipes[STRAIGHT_UP.from] && !recipes[STRAIGHT_UP.to]) {
+    await setDoc(doc(db, 'appData', 'sops'), { ...sops.data(), data: { ...recipes, [STRAIGHT_UP.to]: recipes[STRAIGHT_UP.from] } });
+  }
+  await setDoc(flagRef, { at: new Date().toISOString(), before: items.length });
+}
 // In order: each round builds on the one before.
 async function runMenuChanges() {
-  try { await applyMenuChangesOnce(); await applyMenuChanges2Once(); await applyMenuChanges3Once(); await applyMenuChanges4Once(); } catch (e) { console.error('Menu change failed:', e); }
+  try { await applyMenuChangesOnce(); await applyMenuChanges2Once(); await applyMenuChanges3Once(); await applyMenuChanges4Once(); await applyMenuChanges5Once(); } catch (e) { console.error('Menu change failed:', e); }
 }
 
 async function saveSOPsToCloud(sops) {

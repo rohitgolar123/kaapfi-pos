@@ -76,3 +76,38 @@ export function applyMenuChanges3(items) {
 
 // Devices that took the third round while it still raised Classic Cold Brew get it back to ₹100.
 export const applyMenuChanges4 = (items) => items.map(i => (key(i.name) === 'classic cold brew' ? { ...i, price: 100 } : i));
+
+// Fifth round, 2 Jan 2027 afternoon: the POS matches the owner's printed menu (four pages), line by line.
+// [name on the POS, price, category, veg?]. An item already there is re-priced, a missing one is added.
+const PRINTED = [
+  ['Kaapfi Vanilla', 129, 'Kaapfi Hot'],
+  ['Hazelnut Iced Filter', 145, 'Iced Filter'], ['Vanilla Iced Filter', 145, 'Iced Filter'], ['Sea Salt Caramel Latte', 149, 'Iced Filter'],
+  ['Strawberry Iced', 145, 'Iced Filter'], ['Iced Mocha', 145, 'Iced Filter'], ['Rofaza Iced Latte', 145, 'Iced Filter'],
+  ['Mocha Haze', 179, 'Iced Filter'], ['Strawberry Iced Mocha', 169, 'Iced Filter'],
+  ['Classic Hot Chocolate', 129, 'Hot Chocolate'], ['Nutella Hot Chocolate', 149, 'Hot Chocolate'], ['Brownie Hot Chocolate', 149, 'Hot Chocolate'],
+  ['Cheese Omlette With Fries', 199, 'Eggs', false], ['Add-on Cheese Slice', 50, 'Gourmet Sandwich', true],
+  ['Paneer Achari Paratha', 189, 'Malabar Paratha', true], ['Chicken Achari Paratha', 189, 'Malabar Paratha', false],
+  ['Malai Chicken Tikka', 199, 'Tikka', false], ['Kashmiri Chicken Tikka', 199, 'Tikka', false], ['Garlic Chicken Tikka', 199, 'Tikka', false],
+  ['Biscoff Rabdi', 189, 'Desserts', true], ['Classic Rabdi', 99, 'Desserts', true],
+];
+const PICTURE = { 'Kaapfi Hot': '☕', 'Iced Filter': '🧋', 'Hot Chocolate': '🍫', Eggs: '🍳', 'Gourmet Sandwich': '🧀', 'Malabar Paratha': '🫓', Tikka: '🍗', Desserts: '🍨' };
+export const STRAIGHT_UP = { from: 'Classic Cold Brew', to: 'Straight Up (Classic Cold Brew)' };
+
+export function applyMenuChanges5(items) {
+  const printed = new Map(PRINTED.map(([name, price]) => [key(name), price]));
+  const updated = items.map(i => {
+    const k = key(i.name);
+    if (k === key(STRAIGHT_UP.from)) return { ...i, name: STRAIGHT_UP.to, price: 100 };
+    if (printed.has(k)) return { ...i, price: printed.get(k) };
+    if (key(i.category) === 'gourmet sandwich' && /sandwich/i.test(i.name || '')) return { ...i, price: 189 };
+    return i;
+  });
+  const names = new Set(updated.map(i => key(i.name)));
+  const added = PRINTED.map(([name, price, category, veg], n) => ({ id: 1101 + n, name, price, category, emoji: PICTURE[category], ...(veg === undefined ? {} : { veg }) }))
+    .filter(i => !names.has(key(i.name)));
+  return [...updated, ...added];
+}
+
+// The tikkas are on the main menu at ₹199 now. Left in Today's Special they would also show at ₹220.
+const TIKKAS = new Set(PRINTED.filter(p => p[2] === 'Tikka').map(p => key(p[0])));
+export const withoutTikkaSpecials = (list) => list.filter(s => !TIKKAS.has(key(s.name)));
